@@ -27,12 +27,20 @@ public class CampusPlaceResponse {
     private Map<String, Object> attributes;
     private String note;
     private List<String> imageUrls;
+    private List<CampusPlaceDepartmentResponse> departments;
     private Integer currentVersion;
     private CampusPlaceStatus status;
     private String lastEditorNickname;
     private LocalDateTime updatedAt;
 
     public static CampusPlaceResponse from(CampusPlace place) {
+        return from(place, List.of());
+    }
+
+    public static CampusPlaceResponse from(
+            CampusPlace place,
+            List<CampusPlaceDepartmentResponse> departments
+    ) {
         return CampusPlaceResponse.builder()
                 .id(place.getId())
                 .legacyKey(place.getLegacyKey())
@@ -47,6 +55,7 @@ public class CampusPlaceResponse {
                 .attributes(place.getAttributes())
                 .note(place.getNote())
                 .imageUrls(place.getImageUrls())
+                .departments(departments != null ? departments : List.of())
                 .currentVersion(place.getCurrentVersion())
                 .status(place.getStatus())
                 .lastEditorNickname(place.getLastEditorNickname())

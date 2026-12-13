@@ -6,8 +6,10 @@ import kr.inuappcenterportal.inuportal.domain.campusmap.dto.req.CampusPlaceRepor
 import kr.inuappcenterportal.inuportal.domain.campusmap.dto.req.CampusPlaceRollbackRequest;
 import kr.inuappcenterportal.inuportal.domain.campusmap.dto.req.CampusPlaceSeedItem;
 import kr.inuappcenterportal.inuportal.domain.campusmap.dto.req.CampusPlaceUpdateRequest;
+import kr.inuappcenterportal.inuportal.domain.campusmap.dto.res.CampusPlaceDepartmentResponse;
 import kr.inuappcenterportal.inuportal.domain.campusmap.dto.res.CampusPlaceResponse;
 import kr.inuappcenterportal.inuportal.domain.campusmap.dto.res.CampusPlaceRevisionResponse;
+import kr.inuappcenterportal.inuportal.domain.department.model.SchoolDepartment;
 import kr.inuappcenterportal.inuportal.domain.campusmap.enums.CampusPlaceStatus;
 import kr.inuappcenterportal.inuportal.domain.campusmap.enums.RevisionActionType;
 import kr.inuappcenterportal.inuportal.domain.campusmap.model.CampusPlace;
@@ -44,6 +46,7 @@ public class CampusPlaceService {
     private final CampusPlaceRevisionRepository revisionRepository;
     private final CampusPlaceReportRepository reportRepository;
     private final CampusPlaceDiffCalculator diffCalculator;
+    private final CampusPlaceDepartmentResolver departmentResolver;
     private final ImageService imageService;
 
     @Value("${campusMapImagePath:/intip-dev/images/campusMap}")
@@ -51,15 +54,20 @@ public class CampusPlaceService {
 
     @Transactional(readOnly = true)
     public List<CampusPlaceResponse> getActivePlaces() {
+        List<SchoolDepartment> activeDepartments = departmentResolver.loadActiveDepartments();
         return placeRepository.findAllByStatusOrderByIdAsc(CampusPlaceStatus.ACTIVE)
                 .stream()
-                .map(CampusPlaceResponse::from)
+                .map(place -> CampusPlaceResponse.from(
+                        place,
+                        departmentResolver.resolveDepartmentsForPlace(place, activeDepartments)
+                ))
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public CampusPlaceResponse getPlace(Long placeId) {
-        return CampusPlaceResponse.from(findPlaceOrThrow(placeId));
+        CampusPlace place = findPlaceOrThrow(placeId);
+        return toResponse(place);
     }
 
     @Transactional(readOnly = true)
@@ -87,7 +95,7 @@ public class CampusPlaceService {
                 .roomNumber(req.getRoomNumber())
                 .latitude(req.getLatitude())
                 .longitude(req.getLongitude())
-                .attributes(req.getAttributes())
+                .attributes(departmentResolver.sanitizeAttributes(req.getAttributes()))
                 .note(req.getNote())
                 .imageUrls(req.getImageUrls())
                 .currentVersion(1)
@@ -110,7 +118,7 @@ public class CampusPlaceService {
                 .authorNickname(nickname)
                 .build());
 
-        return CampusPlaceResponse.from(saved);
+        return toResponse(saved);
     }
 
     @Transactional
@@ -131,7 +139,7 @@ public class CampusPlaceService {
                 req.getRoomNumber(),
                 req.getLatitude(),
                 req.getLongitude(),
-                req.getAttributes(),
+                departmentResolver.sanitizeAttributes(req.getAttributes()),
                 req.getNote(),
                 req.getImageUrls(),
                 CampusPlaceStatus.ACTIVE,
@@ -153,7 +161,7 @@ public class CampusPlaceService {
                 .authorNickname(nickname)
                 .build());
 
-        return CampusPlaceResponse.from(place);
+        return toResponse(place);
     }
 
     @Transactional
@@ -209,7 +217,7 @@ public class CampusPlaceService {
                 .authorNickname(nickname)
                 .build());
 
-        return CampusPlaceResponse.from(place);
+        return toResponse(place);
     }
 
     @Transactional
@@ -240,7 +248,7 @@ public class CampusPlaceService {
                 .authorNickname(nickname)
                 .build());
 
-        return CampusPlaceResponse.from(place);
+        return toResponse(place);
     }
 
     public String uploadPlaceImage(Long placeId, MultipartFile image) {
@@ -305,7 +313,7 @@ public class CampusPlaceService {
                     .roomNumber(item.getRoomNumber())
                     .latitude(item.getLatitude())
                     .longitude(item.getLongitude())
-                    .attributes(item.getAttributes())
+                    .attributes(departmentResolver.sanitizeAttributes(item.getAttributes()))
                     .note(item.getNote())
                     .imageUrls(item.getImageUrls())
                     .currentVersion(1)
@@ -343,6 +351,12 @@ public class CampusPlaceService {
         if (!place.getCurrentVersion().equals(baseVersion)) {
             throw new MyException(MyErrorCode.CAMPUS_PLACE_VERSION_CONFLICT);
         }
+    }
+
+    private CampusPlaceResponse toResponse(CampusPlace place) {
+        List<SchoolDepartment> activeDepartments = departmentResolver.loadActiveDepartments();
+        List<CampusPlaceDepartmentResponse> resolved = departmentResolver.resolveDepartmentsForPlace(place, activeDepartments);
+        return CampusPlaceResponse.from(place, resolved);
     }
 
     private String resolveNickname(Member member) {

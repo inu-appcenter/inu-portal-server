@@ -15,8 +15,11 @@ import kr.inuappcenterportal.inuportal.domain.campusmap.model.CampusPlaceRevisio
 import kr.inuappcenterportal.inuportal.domain.campusmap.repository.CampusPlaceReportRepository;
 import kr.inuappcenterportal.inuportal.domain.campusmap.repository.CampusPlaceRepository;
 import kr.inuappcenterportal.inuportal.domain.campusmap.repository.CampusPlaceRevisionRepository;
+import kr.inuappcenterportal.inuportal.domain.campusmap.service.CampusPlaceDepartmentResolver;
 import kr.inuappcenterportal.inuportal.domain.campusmap.service.CampusPlaceDiffCalculator;
 import kr.inuappcenterportal.inuportal.domain.campusmap.service.CampusPlaceService;
+import kr.inuappcenterportal.inuportal.domain.department.model.SchoolDepartment;
+import kr.inuappcenterportal.inuportal.domain.department.repository.SchoolDepartmentRepository;
 import kr.inuappcenterportal.inuportal.domain.image.service.ImageService;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
 import kr.inuappcenterportal.inuportal.global.exception.ex.MyErrorCode;
@@ -54,22 +57,30 @@ class CampusPlaceServiceTest {
     private CampusPlaceReportRepository reportRepository;
 
     @Mock
+    private SchoolDepartmentRepository schoolDepartmentRepository;
+
+    @Mock
     private ImageService imageService;
 
     private CampusPlaceDiffCalculator diffCalculator;
+    private CampusPlaceDepartmentResolver departmentResolver;
     private CampusPlaceService service;
     private Member editor;
 
     @BeforeEach
     void setUp() {
         diffCalculator = new CampusPlaceDiffCalculator();
+        departmentResolver = new CampusPlaceDepartmentResolver(schoolDepartmentRepository);
         service = new CampusPlaceService(
                 placeRepository,
                 revisionRepository,
                 reportRepository,
                 diffCalculator,
+                departmentResolver,
                 imageService
         );
+        lenient().when(schoolDepartmentRepository.findAllByActiveTrueOrderByNameAscCodeAsc())
+                .thenReturn(List.of());
         editor = mock(Member.class);
         lenient().when(editor.getId()).thenReturn(42L);
         lenient().when(editor.getNickname()).thenReturn("횃불이");
@@ -259,6 +270,70 @@ class CampusPlaceServiceTest {
 
         assertThat(result.get("createdCount")).isEqualTo(1);
         assertThat(result.get("skippedCount")).isEqualTo(1);
+    }
+
+    @Test
+    void createPlaceStripsExampleComAndResolvesOfficialDepartmentHomepage() {
+        SchoolDepartment cse = SchoolDepartment.create("0000077", "컴퓨터공학부", 2026, "1");
+        when(schoolDepartmentRepository.findAllByActiveTrueOrderByNameAscCodeAsc())
+                .thenReturn(List.of(cse));
+
+        CampusPlaceCreateRequest req = new CampusPlaceCreateRequest();
+        ReflectionTestUtils.setField(req, "category", CampusPlaceCategory.BUILDING);
+        ReflectionTestUtils.setField(req, "campus", CampusType.SONGDO);
+        ReflectionTestUtils.setField(req, "name", "정보기술대학");
+        ReflectionTestUtils.setField(req, "locationLabel", "7호관");
+        ReflectionTestUtils.setField(req, "latitude", 37.374);
+        ReflectionTestUtils.setField(req, "longitude", 126.634);
+        ReflectionTestUtils.setField(req, "attributes", Map.of(
+                "departments", List.of(Map.of("name", "컴퓨터공학부", "link", "https://www.example.com/컴퓨터공학부"))
+        ));
+        ReflectionTestUtils.setField(req, "editSummary", "학과 정보 연결");
+
+        when(placeRepository.save(any(CampusPlace.class))).thenAnswer(inv -> {
+            CampusPlace entity = inv.getArgument(0);
+            ReflectionTestUtils.setField(entity, "id", 7L);
+            return entity;
+        });
+
+        CampusPlaceResponse res = service.createPlace(editor, req);
+
+        assertThat(res.getDepartments()).hasSize(1);
+        assertThat(res.getDepartments().get(0).getCode()).isEqualTo("0000077");
+        assertThat(res.getDepartments().get(0).getName()).isEqualTo("컴퓨터공학부");
+        assertThat(res.getDepartments().get(0).getHomepageUrl()).isEqualTo("https://cse.inu.ac.kr");
+        assertThat(res.getAttributes().get("departmentCodes")).isEqualTo(List.of("0000077"));
+    }
+
+    @Test
+    void getActivePlacesReflectsRenamedSchoolDepartmentByCode() {
+        SchoolDepartment renamed = SchoolDepartment.create("0000913", "Global Trade & Service학부", 2026, "1");
+        when(schoolDepartmentRepository.findAllByActiveTrueOrderByNameAscCodeAsc())
+                .thenReturn(List.of(renamed));
+
+        CampusPlace building = CampusPlace.builder()
+                .category(CampusPlaceCategory.BUILDING)
+                .campus(CampusType.SONGDO)
+                .name("사회과학·법학·글로벌정경대학")
+                .locationLabel("13호관")
+                .latitude(37.374)
+                .longitude(126.634)
+                .attributes(Map.of("departmentCodes", List.of("0000913")))
+                .note("")
+                .imageUrls(List.of())
+                .currentVersion(1)
+                .status(CampusPlaceStatus.ACTIVE)
+                .build();
+        ReflectionTestUtils.setField(building, "id", 13L);
+        when(placeRepository.findAllByStatusOrderByIdAsc(CampusPlaceStatus.ACTIVE))
+                .thenReturn(List.of(building));
+
+        List<CampusPlaceResponse> places = service.getActivePlaces();
+
+        assertThat(places).hasSize(1);
+        assertThat(places.get(0).getDepartments()).hasSize(1);
+        assertThat(places.get(0).getDepartments().get(0).getName()).isEqualTo("Global Trade & Service학부");
+        assertThat(places.get(0).getDepartments().get(0).getHomepageUrl()).isEqualTo("https://trade.inu.ac.kr");
     }
 
     private CampusPlace samplePlace(Long id, int version, String name, String note) {
