@@ -18,7 +18,9 @@ public record AgentReminderDto(
         String bodyTemplate,
         String route,
         boolean enabled,
-        LocalDateTime createdAt
+        LocalDateTime createdAt,
+        String lastStatus,
+        LocalDateTime lastRunAt
 ) {
     public static AgentReminderDto from(AgentReminder reminder) {
         return new AgentReminderDto(
@@ -34,7 +36,9 @@ public record AgentReminderDto(
                 reminder.getBodyTemplate(),
                 reminder.getRoute(),
                 reminder.isEnabled(),
-                reminder.getCreatedAt()
+                reminder.getCreatedAt(),
+                reminder.getLastStatus(),
+                reminder.getLastRunAt()
         );
     }
 }

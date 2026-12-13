@@ -6,6 +6,8 @@ import kr.inuappcenterportal.inuportal.domain.agent.dto.AgentReminderDto;
 import kr.inuappcenterportal.inuportal.domain.agent.dto.AgentReminderUpdateRequestDto;
 import kr.inuappcenterportal.inuportal.domain.agent.enums.AgentReminderRepeatType;
 import kr.inuappcenterportal.inuportal.domain.agent.model.AgentReminder;
+import kr.inuappcenterportal.inuportal.domain.agent.recipe.AgentRecipe;
+import kr.inuappcenterportal.inuportal.domain.agent.recipe.AgentRecipeRunner;
 import kr.inuappcenterportal.inuportal.domain.agent.repository.AgentReminderRepository;
 import kr.inuappcenterportal.inuportal.domain.agent.tool.AgentTool;
 import kr.inuappcenterportal.inuportal.domain.agent.tool.AgentToolRegistry;
@@ -34,19 +36,22 @@ public class AgentReminderService {
     private final FcmService fcmService;
     private final ObjectMapper objectMapper;
     private final TimeTableService timeTableService;
+    private final AgentRecipeRunner agentRecipeRunner;
 
     public AgentReminderService(
             AgentReminderRepository agentReminderRepository,
             @Lazy AgentToolRegistry agentToolRegistry,
             FcmService fcmService,
             ObjectMapper objectMapper,
-            TimeTableService timeTableService
+            TimeTableService timeTableService,
+            @Lazy AgentRecipeRunner agentRecipeRunner
     ) {
         this.agentReminderRepository = agentReminderRepository;
         this.agentToolRegistry = agentToolRegistry;
         this.fcmService = fcmService;
         this.objectMapper = objectMapper;
         this.timeTableService = timeTableService;
+        this.agentRecipeRunner = agentRecipeRunner;
     }
 
     private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm");
@@ -85,7 +90,12 @@ public class AgentReminderService {
                 .map(String::trim)
                 .filter(s -> !s.isBlank())
                 .toList();
-        if (tools.isEmpty() || tools.stream().anyMatch(t -> agentToolRegistry.findTool(t).isEmpty())) {
+        // AGENT_RECIPE는 에이전트 서버가 실행하는 예약 작업이다(인팁 AI 도구 목록에는 노출하지 않는다). 다른 도구와 섞을 수 없다.
+        if (tools.contains(AgentRecipe.TARGET_TOOL)) {
+            if (tools.size() != 1 || toolParamsJson == null || toolParamsJson.isBlank()) {
+                throw new IllegalArgumentException("에이전트 작업(AGENT_RECIPE)은 레시피와 함께 단독으로 등록해야 합니다.");
+            }
+        } else if (tools.isEmpty() || tools.stream().anyMatch(t -> agentToolRegistry.findTool(t).isEmpty())) {
             throw new IllegalArgumentException(String.format("지원하지 않는 기능 도구('%s')가 포함되어 있습니다.", targetTool));
         }
 
@@ -141,12 +151,15 @@ public class AgentReminderService {
     public AgentReminderDto updateReminder(Long id, Member member, AgentReminderUpdateRequestDto req) {
         AgentReminder reminder = getMyReminderEntity(id, member);
         String normalizedTime = req.targetTime() != null ? normalizeTime(req.targetTime()) : null;
+        // 에이전트 작업의 레시피(toolParamsJson)는 앱·웹 수정 화면에서 바꾸지 않는다(옛 화면이 날씨 루틴으로 덮어쓰는 것 방지).
+        // targetTool은 원래 수정 대상이 아니다.
+        boolean recipe = AgentRecipe.is(reminder.getTargetTool());
 
         reminder.update(
                 req.title(),
                 normalizedTime,
                 req.repeatType(),
-                req.toolParamsJson(),
+                recipe ? null : req.toolParamsJson(),
                 req.schedulesJson(),
                 req.titleTemplate(),
                 req.bodyTemplate(),
@@ -176,6 +189,10 @@ public class AgentReminderService {
     @Transactional
     public void testDispatchReminder(Long id, Member member) {
         AgentReminder reminder = getMyReminderEntity(id, member);
+        if (AgentRecipe.is(reminder.getTargetTool())) {
+            agentRecipeRunner.submit(reminder.getId(), true);
+            return;
+        }
         sendReminder(reminder, false, null);
     }
 
@@ -197,6 +214,9 @@ public class AgentReminderService {
         }
 
         String toolKey = targetTool != null ? targetTool.toUpperCase().trim() : "TIMETABLE";
+        if (AgentRecipe.is(toolKey)) {
+            throw new IllegalArgumentException("에이전트 작업은 저장한 뒤 테스트 발송할 수 있습니다.");
+        }
         AgentReminder tempReminder = AgentReminder.builder()
                 .member(member)
                 .title(title != null && !title.isBlank() ? title : "AI 맞춤 알림")
@@ -244,6 +264,12 @@ public class AgentReminderService {
                      }
                  }
 
+                 if (AgentRecipe.is(reminder.getTargetTool())) {
+                     // 에이전트 서버 실행은 최대 60초라 별도 실행기로 넘긴다. 같은 분에 다시 넘기지 않도록 먼저 기록한다.
+                     reminder.recordSent(today, currentTimeStr);
+                     agentRecipeRunner.submit(reminder.getId(), false);
+                     continue;
+                 }
                  sendReminder(reminder, true, currentTimeStr);
 
              } catch (Exception e) {
