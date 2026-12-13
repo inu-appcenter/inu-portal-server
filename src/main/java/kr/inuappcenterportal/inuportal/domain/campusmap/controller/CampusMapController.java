@@ -5,10 +5,13 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import kr.inuappcenterportal.inuportal.domain.campusmap.dto.req.CampusPlaceArchiveRequest;
 import kr.inuappcenterportal.inuportal.domain.campusmap.dto.req.CampusPlaceCreateRequest;
+import kr.inuappcenterportal.inuportal.domain.campusmap.dto.req.CampusPlaceReportHandleRequest;
 import kr.inuappcenterportal.inuportal.domain.campusmap.dto.req.CampusPlaceReportRequest;
 import kr.inuappcenterportal.inuportal.domain.campusmap.dto.req.CampusPlaceRollbackRequest;
 import kr.inuappcenterportal.inuportal.domain.campusmap.dto.req.CampusPlaceSeedItem;
 import kr.inuappcenterportal.inuportal.domain.campusmap.dto.req.CampusPlaceUpdateRequest;
+import kr.inuappcenterportal.inuportal.domain.campusmap.dto.res.CampusPlaceAdminReportResponse;
+import kr.inuappcenterportal.inuportal.domain.campusmap.dto.res.CampusPlaceAdminRevisionResponse;
 import kr.inuappcenterportal.inuportal.domain.campusmap.dto.res.CampusPlaceResponse;
 import kr.inuappcenterportal.inuportal.domain.campusmap.dto.res.CampusPlaceRevisionResponse;
 import kr.inuappcenterportal.inuportal.domain.campusmap.service.CampusPlaceService;
@@ -21,6 +24,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -163,6 +167,65 @@ public class CampusMapController {
         return ResponseEntity.ok(ResponseDto.of(
                 campusPlaceService.seedPlaces(member, items),
                 "캠퍼스맵 초기 데이터 시드 성공"
+        ));
+    }
+
+    @Operation(summary = "관리자 장소 목록 조회")
+    @GetMapping("/admin/places")
+    public ResponseEntity<ResponseDto<List<CampusPlaceResponse>>> getAdminPlaces(
+            @RequestParam(defaultValue = "ALL") String status
+    ) {
+        return ResponseEntity.ok(ResponseDto.of(
+                campusPlaceService.getAdminPlaces(status),
+                "캠퍼스맵 관리자 장소 목록 조회 성공"
+        ));
+    }
+
+    @Operation(summary = "관리자 숨김 장소 복구")
+    @PostMapping("/admin/places/{placeId}/restore")
+    public ResponseEntity<ResponseDto<CampusPlaceResponse>> restorePlace(
+            @AuthenticationPrincipal Member member,
+            @PathVariable Long placeId
+    ) {
+        return ResponseEntity.ok(ResponseDto.of(
+                campusPlaceService.restorePlace(member, placeId),
+                "캠퍼스맵 장소 복구 성공"
+        ));
+    }
+
+    @Operation(summary = "관리자 신고 목록 조회")
+    @GetMapping("/admin/reports")
+    public ResponseEntity<ResponseDto<List<CampusPlaceAdminReportResponse>>> getAdminReports(
+            @RequestParam(defaultValue = "ALL") String status
+    ) {
+        return ResponseEntity.ok(ResponseDto.of(
+                campusPlaceService.getAdminReports(status),
+                "캠퍼스맵 신고 목록 조회 성공"
+        ));
+    }
+
+    @Operation(summary = "관리자 신고 처리 상태 변경")
+    @PatchMapping("/admin/reports/{reportId}")
+    public ResponseEntity<ResponseDto<CampusPlaceAdminReportResponse>> handleAdminReport(
+            @AuthenticationPrincipal Member member,
+            @PathVariable Long reportId,
+            @Valid @RequestBody CampusPlaceReportHandleRequest request
+    ) {
+        return ResponseEntity.ok(ResponseDto.of(
+                campusPlaceService.handleReport(member, reportId, request.getStatus()),
+                "캠퍼스맵 신고 처리 상태 변경 성공"
+        ));
+    }
+
+    @Operation(summary = "관리자 최근 수정 이력 조회")
+    @GetMapping("/admin/revisions")
+    public ResponseEntity<ResponseDto<List<CampusPlaceAdminRevisionResponse>>> getAdminRevisions(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "30") int size
+    ) {
+        return ResponseEntity.ok(ResponseDto.of(
+                campusPlaceService.getAdminRecentRevisions(page, size),
+                "캠퍼스맵 최근 수정 이력 조회 성공"
         ));
     }
 }

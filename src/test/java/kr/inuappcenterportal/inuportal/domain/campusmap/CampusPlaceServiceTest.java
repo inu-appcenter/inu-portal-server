@@ -5,12 +5,15 @@ import kr.inuappcenterportal.inuportal.domain.campusmap.dto.req.CampusPlaceCreat
 import kr.inuappcenterportal.inuportal.domain.campusmap.dto.req.CampusPlaceRollbackRequest;
 import kr.inuappcenterportal.inuportal.domain.campusmap.dto.req.CampusPlaceSeedItem;
 import kr.inuappcenterportal.inuportal.domain.campusmap.dto.req.CampusPlaceUpdateRequest;
+import kr.inuappcenterportal.inuportal.domain.campusmap.dto.res.CampusPlaceAdminReportResponse;
 import kr.inuappcenterportal.inuportal.domain.campusmap.dto.res.CampusPlaceResponse;
 import kr.inuappcenterportal.inuportal.domain.campusmap.enums.CampusPlaceCategory;
+import kr.inuappcenterportal.inuportal.domain.campusmap.enums.CampusPlaceReportStatus;
 import kr.inuappcenterportal.inuportal.domain.campusmap.enums.CampusPlaceStatus;
 import kr.inuappcenterportal.inuportal.domain.campusmap.enums.CampusType;
 import kr.inuappcenterportal.inuportal.domain.campusmap.enums.RevisionActionType;
 import kr.inuappcenterportal.inuportal.domain.campusmap.model.CampusPlace;
+import kr.inuappcenterportal.inuportal.domain.campusmap.model.CampusPlaceReport;
 import kr.inuappcenterportal.inuportal.domain.campusmap.model.CampusPlaceRevision;
 import kr.inuappcenterportal.inuportal.domain.campusmap.repository.CampusPlaceReportRepository;
 import kr.inuappcenterportal.inuportal.domain.campusmap.repository.CampusPlaceRepository;
@@ -334,6 +337,66 @@ class CampusPlaceServiceTest {
         assertThat(places.get(0).getDepartments()).hasSize(1);
         assertThat(places.get(0).getDepartments().get(0).getName()).isEqualTo("Global Trade & Service학부");
         assertThat(places.get(0).getDepartments().get(0).getHomepageUrl()).isEqualTo("https://trade.inu.ac.kr");
+    }
+
+    @Test
+    void restorePlaceReactivatesArchivedPlaceAndSavesRestoreRevision() {
+        CampusPlace archived = samplePlace(10L, 2, "숨겨진 장소", "메모");
+        archived.archive(1L, "관리자");
+        when(placeRepository.findById(10L)).thenReturn(Optional.of(archived));
+
+        CampusPlaceResponse res = service.restorePlace(editor, 10L);
+
+        assertThat(res.getStatus()).isEqualTo(CampusPlaceStatus.ACTIVE);
+        assertThat(res.getCurrentVersion()).isEqualTo(4);
+
+        ArgumentCaptor<CampusPlaceRevision> revCaptor = ArgumentCaptor.forClass(CampusPlaceRevision.class);
+        verify(revisionRepository).save(revCaptor.capture());
+        assertThat(revCaptor.getValue().getActionType()).isEqualTo(RevisionActionType.RESTORE);
+    }
+
+    @Test
+    void handleReportUpdatesStatusAndReturnsPlaceInfo() {
+        CampusPlaceReport report = CampusPlaceReport.builder()
+                .placeId(10L)
+                .revisionVersion(2)
+                .reason("허위 정보")
+                .reporterId(5L)
+                .reporterNickname("신고자")
+                .build();
+        ReflectionTestUtils.setField(report, "id", 77L);
+
+        when(reportRepository.findById(77L)).thenReturn(Optional.of(report));
+        when(placeRepository.findById(10L)).thenReturn(Optional.of(samplePlace(10L, 2, "학생회관", "")));
+
+        CampusPlaceAdminReportResponse res = service.handleReport(editor, 77L, CampusPlaceReportStatus.RESOLVED);
+
+        assertThat(res.getStatus()).isEqualTo(CampusPlaceReportStatus.RESOLVED);
+        assertThat(res.getHandledByNickname()).isEqualTo("횃불이");
+        assertThat(res.getPlaceName()).isEqualTo("학생회관");
+    }
+
+    @Test
+    void getAdminReportsFiltersByStatus() {
+        CampusPlaceReport pendingReport = CampusPlaceReport.builder()
+                .placeId(10L)
+                .revisionVersion(1)
+                .reason("위치 오류")
+                .reporterId(5L)
+                .reporterNickname("신고자")
+                .build();
+        ReflectionTestUtils.setField(pendingReport, "id", 1L);
+
+        when(reportRepository.findAllByStatusOrderByIdDesc(CampusPlaceReportStatus.PENDING))
+                .thenReturn(List.of(pendingReport));
+        when(placeRepository.findAllById(List.of(10L)))
+                .thenReturn(List.of(samplePlace(10L, 1, "복지회관", "")));
+
+        List<CampusPlaceAdminReportResponse> result = service.getAdminReports("PENDING");
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).getPlaceName()).isEqualTo("복지회관");
+        assertThat(result.get(0).getStatus()).isEqualTo(CampusPlaceReportStatus.PENDING);
     }
 
     private CampusPlace samplePlace(Long id, int version, String name, String note) {

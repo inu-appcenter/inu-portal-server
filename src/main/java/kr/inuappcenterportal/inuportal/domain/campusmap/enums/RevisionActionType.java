@@ -4,5 +4,6 @@ public enum RevisionActionType {
     CREATE,
     UPDATE,
     ROLLBACK,
-    ARCHIVE
+    ARCHIVE,
+    RESTORE
 }

@@ -164,4 +164,11 @@ public class CampusPlace extends BaseTimeEntity {
         this.lastEditorId = editorId;
         this.lastEditorNickname = editorNickname;
     }
+
+    public void restore(Long editorId, String editorNickname) {
+        this.status = CampusPlaceStatus.ACTIVE;
+        this.currentVersion = this.currentVersion + 1;
+        this.lastEditorId = editorId;
+        this.lastEditorNickname = editorNickname;
+    }
 }

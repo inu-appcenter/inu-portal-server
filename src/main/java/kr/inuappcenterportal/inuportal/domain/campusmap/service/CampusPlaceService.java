@@ -6,9 +6,12 @@ import kr.inuappcenterportal.inuportal.domain.campusmap.dto.req.CampusPlaceRepor
 import kr.inuappcenterportal.inuportal.domain.campusmap.dto.req.CampusPlaceRollbackRequest;
 import kr.inuappcenterportal.inuportal.domain.campusmap.dto.req.CampusPlaceSeedItem;
 import kr.inuappcenterportal.inuportal.domain.campusmap.dto.req.CampusPlaceUpdateRequest;
+import kr.inuappcenterportal.inuportal.domain.campusmap.dto.res.CampusPlaceAdminReportResponse;
+import kr.inuappcenterportal.inuportal.domain.campusmap.dto.res.CampusPlaceAdminRevisionResponse;
 import kr.inuappcenterportal.inuportal.domain.campusmap.dto.res.CampusPlaceDepartmentResponse;
 import kr.inuappcenterportal.inuportal.domain.campusmap.dto.res.CampusPlaceResponse;
 import kr.inuappcenterportal.inuportal.domain.campusmap.dto.res.CampusPlaceRevisionResponse;
+import kr.inuappcenterportal.inuportal.domain.campusmap.enums.CampusPlaceReportStatus;
 import kr.inuappcenterportal.inuportal.domain.department.model.SchoolDepartment;
 import kr.inuappcenterportal.inuportal.domain.campusmap.enums.CampusPlaceStatus;
 import kr.inuappcenterportal.inuportal.domain.campusmap.enums.RevisionActionType;
@@ -340,6 +343,103 @@ public class CampusPlaceService {
         result.put("createdCount", createdCount);
         result.put("skippedCount", skippedCount);
         return result;
+    }
+
+    @Transactional(readOnly = true)
+    public List<CampusPlaceResponse> getAdminPlaces(String statusFilter) {
+        List<CampusPlace> places;
+        if ("ACTIVE".equalsIgnoreCase(statusFilter)) {
+            places = placeRepository.findAllByStatusOrderByIdAsc(CampusPlaceStatus.ACTIVE);
+        } else if ("ARCHIVED".equalsIgnoreCase(statusFilter)) {
+            places = placeRepository.findAllByStatusOrderByIdAsc(CampusPlaceStatus.ARCHIVED);
+        } else {
+            places = placeRepository.findAllByOrderByIdAsc();
+        }
+        List<SchoolDepartment> activeDepartments = departmentResolver.loadActiveDepartments();
+        return places.stream()
+                .map(place -> CampusPlaceResponse.from(
+                        place,
+                        departmentResolver.resolveDepartmentsForPlace(place, activeDepartments)
+                ))
+                .toList();
+    }
+
+    @Transactional
+    public CampusPlaceResponse restorePlace(Member admin, Long placeId) {
+        CampusPlace place = findPlaceOrThrow(placeId);
+        String nickname = resolveNickname(admin);
+        Long adminId = admin != null ? admin.getId() : null;
+        Map<String, Object> beforeSnapshot = diffCalculator.toSnapshot(place);
+
+        place.restore(adminId, nickname);
+
+        Map<String, Object> afterSnapshot = diffCalculator.toSnapshot(place);
+        List<Map<String, Object>> diff = diffCalculator.calculateDiff(beforeSnapshot, afterSnapshot);
+
+        revisionRepository.save(CampusPlaceRevision.builder()
+                .placeId(place.getId())
+                .version(place.getCurrentVersion())
+                .actionType(RevisionActionType.RESTORE)
+                .snapshot(afterSnapshot)
+                .diff(diff)
+                .editSummary("관리자 장소 복구")
+                .authorId(adminId)
+                .authorNickname(nickname)
+                .build());
+
+        return toResponse(place);
+    }
+
+    @Transactional(readOnly = true)
+    public List<CampusPlaceAdminReportResponse> getAdminReports(String statusFilter) {
+        List<CampusPlaceReport> reports;
+        if (statusFilter != null && !"ALL".equalsIgnoreCase(statusFilter)) {
+            CampusPlaceReportStatus status = CampusPlaceReportStatus.valueOf(statusFilter.toUpperCase());
+            reports = reportRepository.findAllByStatusOrderByIdDesc(status);
+        } else {
+            reports = reportRepository.findAllByOrderByIdDesc();
+        }
+        Map<Long, CampusPlace> placeMap = loadPlaceMapByIds(
+                reports.stream().map(CampusPlaceReport::getPlaceId).distinct().toList()
+        );
+        return reports.stream()
+                .map(report -> CampusPlaceAdminReportResponse.of(report, placeMap.get(report.getPlaceId())))
+                .toList();
+    }
+
+    @Transactional
+    public CampusPlaceAdminReportResponse handleReport(Member admin, Long reportId, CampusPlaceReportStatus status) {
+        CampusPlaceReport report = reportRepository.findById(reportId)
+                .orElseThrow(() -> new MyException(MyErrorCode.CAMPUS_PLACE_REPORT_NOT_FOUND));
+        report.handle(status, admin != null ? admin.getId() : null, resolveNickname(admin));
+        CampusPlace place = placeRepository.findById(report.getPlaceId()).orElse(null);
+        return CampusPlaceAdminReportResponse.of(report, place);
+    }
+
+    @Transactional(readOnly = true)
+    public List<CampusPlaceAdminRevisionResponse> getAdminRecentRevisions(int page, int size) {
+        int safeSize = Math.min(Math.max(size, 1), 100);
+        int safePage = Math.max(page, 0);
+        List<CampusPlaceRevision> revisions = revisionRepository.findAllByOrderByIdDesc(
+                PageRequest.of(safePage, safeSize)
+        );
+        Map<Long, CampusPlace> placeMap = loadPlaceMapByIds(
+                revisions.stream().map(CampusPlaceRevision::getPlaceId).distinct().toList()
+        );
+        return revisions.stream()
+                .map(revision -> CampusPlaceAdminRevisionResponse.of(revision, placeMap.get(revision.getPlaceId())))
+                .toList();
+    }
+
+    private Map<Long, CampusPlace> loadPlaceMapByIds(List<Long> placeIds) {
+        if (placeIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, CampusPlace> map = new LinkedHashMap<>();
+        for (CampusPlace place : placeRepository.findAllById(placeIds)) {
+            map.put(place.getId(), place);
+        }
+        return map;
     }
 
     private CampusPlace findPlaceOrThrow(Long placeId) {

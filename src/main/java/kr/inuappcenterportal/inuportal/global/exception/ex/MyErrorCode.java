@@ -186,6 +186,7 @@ public enum MyErrorCode {
     CAMPUS_PLACE_VERSION_CONFLICT(HttpStatus.CONFLICT, "다른 사용자가 먼저 수정했습니다. 최신 정보를 불러온 뒤 다시 시도해주세요."),
     CAMPUS_PLACE_INVALID_ROLLBACK(HttpStatus.BAD_REQUEST, "현재 버전으로는 되돌릴 수 없습니다."),
     CAMPUS_PLACE_IMAGE_UPLOAD_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "장소 이미지 저장에 실패했습니다."),
+    CAMPUS_PLACE_REPORT_NOT_FOUND(HttpStatus.NOT_FOUND, "존재하지 않는 캠퍼스맵 신고입니다."),
     ;
 
 

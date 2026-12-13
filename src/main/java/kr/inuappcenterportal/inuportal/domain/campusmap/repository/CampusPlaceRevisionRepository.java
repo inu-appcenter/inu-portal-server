@@ -10,5 +10,7 @@ import java.util.Optional;
 public interface CampusPlaceRevisionRepository extends JpaRepository<CampusPlaceRevision, Long> {
     List<CampusPlaceRevision> findByPlaceIdOrderByVersionDesc(Long placeId, Pageable pageable);
 
+    List<CampusPlaceRevision> findAllByOrderByIdDesc(Pageable pageable);
+
     Optional<CampusPlaceRevision> findByPlaceIdAndVersion(Long placeId, Integer version);
 }

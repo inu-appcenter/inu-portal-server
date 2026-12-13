@@ -10,5 +10,7 @@ import java.util.Optional;
 public interface CampusPlaceRepository extends JpaRepository<CampusPlace, Long> {
     List<CampusPlace> findAllByStatusOrderByIdAsc(CampusPlaceStatus status);
 
+    List<CampusPlace> findAllByOrderByIdAsc();
+
     Optional<CampusPlace> findByLegacyKey(String legacyKey);
 }
