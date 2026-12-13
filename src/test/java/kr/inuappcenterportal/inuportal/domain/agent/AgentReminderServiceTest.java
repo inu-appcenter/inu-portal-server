@@ -496,4 +496,19 @@ class AgentReminderServiceTest {
         assertThat(reminder.getTargetTime()).isEqualTo("09:30");
         assertThat(reminder.getTitle()).isEqualTo("새 제목");
     }
+
+    @Test
+    @DisplayName("AGENT_RECIPE는 회원당 5개를 넘으면 등록이 거부된다")
+    void createReminder_agentRecipe_limit() {
+        Member member = createTestMember(1L);
+        List<AgentReminder> five = new ArrayList<>();
+        for (int i = 0; i < 5; i++) five.add(recipeReminder(member, "08:00"));
+        given(agentReminderRepository.findAllByMemberIdOrderByCreatedAtDesc(1L)).willReturn(five);
+
+        assertThatThrownBy(() -> agentReminderService.createReminder(member, "x", "08:00",
+                AgentReminderRepeatType.EVERYDAY, "AGENT_RECIPE", RECIPE, null, null, "/"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("최대 5개");
+        verify(agentReminderRepository, never()).save(any());
+    }
 }

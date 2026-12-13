@@ -95,6 +95,12 @@ public class AgentReminderService {
             if (tools.size() != 1 || toolParamsJson == null || toolParamsJson.isBlank()) {
                 throw new IllegalArgumentException("에이전트 작업(AGENT_RECIPE)은 레시피와 함께 단독으로 등록해야 합니다.");
             }
+            long existing = agentReminderRepository.findAllByMemberIdOrderByCreatedAtDesc(member.getId()).stream()
+                    .filter(r -> AgentRecipe.is(r.getTargetTool()))
+                    .count();
+            if (existing >= AgentRecipe.MAX_PER_MEMBER) {
+                throw new IllegalArgumentException(String.format("에이전트 작업은 최대 %d개까지 만들 수 있어요.", AgentRecipe.MAX_PER_MEMBER));
+            }
         } else if (tools.isEmpty() || tools.stream().anyMatch(t -> agentToolRegistry.findTool(t).isEmpty())) {
             throw new IllegalArgumentException(String.format("지원하지 않는 기능 도구('%s')가 포함되어 있습니다.", targetTool));
         }
