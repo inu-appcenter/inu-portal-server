@@ -68,6 +68,12 @@ public class AgentReminder {
     @Column(name = "last_sent_time", length = 10)
     private String lastSentTime; // "08:30"
 
+    @Column(name = "last_status", length = 20)
+    private String lastStatus; // AGENT_RECIPE 마지막 실행 결과: SENT, EMPTY, ERROR, STOPPED
+
+    @Column(name = "last_run_at")
+    private LocalDateTime lastRunAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
@@ -124,6 +130,18 @@ public class AgentReminder {
         if (bodyTemplate != null) this.bodyTemplate = bodyTemplate;
         if (route != null) this.route = route;
         if (enabled != null) this.enabled = enabled;
+    }
+
+    public void recordRun(String status) {
+        this.lastStatus = status;
+        this.lastRunAt = LocalDateTime.now();
+    }
+
+    /** 에이전트 서버가 레시피를 다시 만들었을 때만 쓴다(사용자 수정 경로는 레시피를 바꾸지 못한다). */
+    public void replaceRecipe(String toolParamsJson) {
+        if (toolParamsJson != null && !toolParamsJson.isBlank()) {
+            this.toolParamsJson = toolParamsJson;
+        }
     }
 
     public void toggleEnabled(boolean enabled) {
