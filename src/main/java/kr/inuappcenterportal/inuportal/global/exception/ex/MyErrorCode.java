@@ -181,6 +181,11 @@ public enum MyErrorCode {
     FRESHMAN_RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "요청 횟수가 너무 많습니다. 잠시 후 다시 시도해 주세요."),
     FRESHMAN_CONVERT_NOT_ALLOWED(HttpStatus.BAD_REQUEST, "신입생 임시 계정만 정식 학번으로 전환할 수 있습니다."),
     FRESHMAN_ALREADY_CONVERTED(HttpStatus.CONFLICT, "이미 정식 학번으로 전환된 계정입니다. 정식 학번으로 포털 로그인해 주세요."),
+    CAMPUS_PLACE_NOT_FOUND(HttpStatus.NOT_FOUND, "존재하지 않는 캠퍼스 장소입니다."),
+    CAMPUS_PLACE_REVISION_NOT_FOUND(HttpStatus.NOT_FOUND, "존재하지 않는 변경 이력 버전입니다."),
+    CAMPUS_PLACE_VERSION_CONFLICT(HttpStatus.CONFLICT, "다른 사용자가 먼저 수정했습니다. 최신 정보를 불러온 뒤 다시 시도해주세요."),
+    CAMPUS_PLACE_INVALID_ROLLBACK(HttpStatus.BAD_REQUEST, "현재 버전으로는 되돌릴 수 없습니다."),
+    CAMPUS_PLACE_IMAGE_UPLOAD_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "장소 이미지 저장에 실패했습니다."),
     ;
 
 
