@@ -187,6 +187,15 @@ public enum MyErrorCode {
     CAMPUS_PLACE_INVALID_ROLLBACK(HttpStatus.BAD_REQUEST, "현재 버전으로는 되돌릴 수 없습니다."),
     CAMPUS_PLACE_IMAGE_UPLOAD_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "장소 이미지 저장에 실패했습니다."),
     CAMPUS_PLACE_REPORT_NOT_FOUND(HttpStatus.NOT_FOUND, "존재하지 않는 캠퍼스맵 신고입니다."),
+    COURSE_REVIEW_NOT_FOUND(HttpStatus.NOT_FOUND, "존재하지 않는 강의평입니다."),
+    COURSE_REVIEW_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 해당 교수의 강의에 대해 작성한 강의평이 존재합니다."),
+    COURSE_REVIEW_SAME_TERM_EXISTS(HttpStatus.CONFLICT, "이미 해당 학기에 작성한 강의평이 존재합니다."),
+    COURSE_REVIEW_RETAKE_UNVERIFIED(HttpStatus.FORBIDDEN, "이미 작성한 강의평이 있어요. 포털에서 수강 인증된 재수강생만 추가 작성이 가능합니다."),
+    COURSE_REVIEW_CANNOT_EDIT(HttpStatus.FORBIDDEN, "강의평은 등록 후 수정할 수 없습니다."),
+    COURSE_REVIEW_CANNOT_DELETE(HttpStatus.FORBIDDEN, "강의평은 등록 후 삭제할 수 없습니다."),
+    HAS_NOT_COURSE_REVIEW_AUTHORIZATION(HttpStatus.FORBIDDEN, "이 강의평의 수정/삭제 권한이 없습니다."),
+    CANNOT_LIKE_MY_COURSE_REVIEW(HttpStatus.BAD_REQUEST, "본인이 작성한 강의평에는 추천할 수 없습니다."),
+    COURSE_REVIEW_ALREADY_REPORTED(HttpStatus.CONFLICT, "이미 신고한 강의평입니다."),
     ;
 
 
