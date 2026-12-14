@@ -9,6 +9,7 @@ import org.springframework.http.HttpStatus;
 public enum MyErrorCode {
 
     USER_NOT_FOUND(HttpStatus.NOT_FOUND, "존재하지 않는 유저입니다."),
+    WITHDRAWN_MEMBER(HttpStatus.UNAUTHORIZED, "탈퇴한 회원입니다."),
     INVALID_REAL_NAME(HttpStatus.BAD_REQUEST, "실명은 2~30자의 한글·영문·공백만 입력할 수 있습니다."),
     REAL_NAME_SOURCE_REQUIRED(HttpStatus.BAD_REQUEST, "실명 출처(realNameSource)가 필요합니다."),
     CONSENT_TERMS_VERSION_REQUIRED(HttpStatus.BAD_REQUEST, "포털에서 가져온 실명은 약관 버전(consentTermsVersion)이 필요합니다."),
@@ -174,6 +175,27 @@ public enum MyErrorCode {
     FCM_MESSAGE_NOT_FOUND(HttpStatus.NOT_FOUND, "존재하지 않는 관리자 알림입니다."),
     FCM_RETRY_NO_TARGET(HttpStatus.CONFLICT, "재시도할 대상이 없습니다. 전달에 실패한 수신자가 없거나, 실패 기록이 남지 않은 과거 발송입니다."),
     FCM_RETRY_NOT_ALLOWED(HttpStatus.CONFLICT, "지금은 재시도할 수 없습니다. 이미 발송 중이거나 재시도 대상이 아닌 상태입니다."),
+    INVALID_APP_CHECK_TOKEN(HttpStatus.UNAUTHORIZED, "유효하지 않은 앱 인증 토큰입니다."),
+    FRESHMAN_AUTH_MISMATCH(HttpStatus.UNAUTHORIZED, "신입생 인증 정보가 일치하지 않습니다."),
+    FRESHMAN_EXPIRED(HttpStatus.FORBIDDEN, "신입생 임시 계정 유효기간이 만료되었습니다. 정규 학번으로 포털 로그인해 주세요."),
+    FRESHMAN_RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "요청 횟수가 너무 많습니다. 잠시 후 다시 시도해 주세요."),
+    FRESHMAN_CONVERT_NOT_ALLOWED(HttpStatus.BAD_REQUEST, "신입생 임시 계정만 정식 학번으로 전환할 수 있습니다."),
+    FRESHMAN_ALREADY_CONVERTED(HttpStatus.CONFLICT, "이미 정식 학번으로 전환된 계정입니다. 정식 학번으로 포털 로그인해 주세요."),
+    CAMPUS_PLACE_NOT_FOUND(HttpStatus.NOT_FOUND, "존재하지 않는 캠퍼스 장소입니다."),
+    CAMPUS_PLACE_REVISION_NOT_FOUND(HttpStatus.NOT_FOUND, "존재하지 않는 변경 이력 버전입니다."),
+    CAMPUS_PLACE_VERSION_CONFLICT(HttpStatus.CONFLICT, "다른 사용자가 먼저 수정했습니다. 최신 정보를 불러온 뒤 다시 시도해주세요."),
+    CAMPUS_PLACE_INVALID_ROLLBACK(HttpStatus.BAD_REQUEST, "현재 버전으로는 되돌릴 수 없습니다."),
+    CAMPUS_PLACE_IMAGE_UPLOAD_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "장소 이미지 저장에 실패했습니다."),
+    CAMPUS_PLACE_REPORT_NOT_FOUND(HttpStatus.NOT_FOUND, "존재하지 않는 캠퍼스맵 신고입니다."),
+    COURSE_REVIEW_NOT_FOUND(HttpStatus.NOT_FOUND, "존재하지 않는 강의평입니다."),
+    COURSE_REVIEW_ALREADY_EXISTS(HttpStatus.CONFLICT, "이미 해당 교수의 강의에 대해 작성한 강의평이 존재합니다."),
+    COURSE_REVIEW_SAME_TERM_EXISTS(HttpStatus.CONFLICT, "이미 해당 학기에 작성한 강의평이 존재합니다."),
+    COURSE_REVIEW_RETAKE_UNVERIFIED(HttpStatus.FORBIDDEN, "이미 작성한 강의평이 있어요. 포털에서 수강 인증된 재수강생만 추가 작성이 가능합니다."),
+    COURSE_REVIEW_CANNOT_EDIT(HttpStatus.FORBIDDEN, "강의평은 등록 후 수정할 수 없습니다."),
+    COURSE_REVIEW_CANNOT_DELETE(HttpStatus.FORBIDDEN, "강의평은 등록 후 삭제할 수 없습니다."),
+    HAS_NOT_COURSE_REVIEW_AUTHORIZATION(HttpStatus.FORBIDDEN, "이 강의평의 수정/삭제 권한이 없습니다."),
+    CANNOT_LIKE_MY_COURSE_REVIEW(HttpStatus.BAD_REQUEST, "본인이 작성한 강의평에는 추천할 수 없습니다."),
+    COURSE_REVIEW_ALREADY_REPORTED(HttpStatus.CONFLICT, "이미 신고한 강의평입니다."),
     ;
 
 

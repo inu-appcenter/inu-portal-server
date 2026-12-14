@@ -71,7 +71,8 @@ public class AgentReminderController {
                 req.schedulesJson(),
                 req.titleTemplate(),
                 req.bodyTemplate(),
-                req.route()
+                req.route(),
+                req.targetDate()
         );
         return ResponseEntity.ok(ResponseDto.of(created, "맞춤 알림 생성 성공"));
     }

@@ -173,8 +173,15 @@ public class KeywordService {
         }
 
         final String finalBody = body;
+        // 알림 클릭 시 학과 홈페이지(외부 URL)로 보내는 대신 앱 안의 학과
+        // 공지 페이지로 랜딩한다. 웹/앱 모두 학과 공지 목록을 인앱에서
+        // 보여주며, 원문 링크는 목록의 개별 공지에서 열 수 있다.
+        // DEPARTMENT 타입의 클라이언트 라우팅(네이티브 routeMap)과 같은
+        // 목적지지만, path를 싣는 게 우선이다 — 아직 routeMap이 없는
+        // 구버전 앱도 이 경로만 보고 인앱 페이지로 들어온다.
+        final String path = "/home/deptnotice";
         titleToTokens.forEach((title, tokenMap) ->
-            fcmAsyncService.sendAsyncKeywordNotice(tokenMap, title, finalBody, FcmMessageType.DEPARTMENT, departmentNotice.getId(), departmentNotice.getUrl())
+            fcmAsyncService.sendAsyncKeywordNotice(tokenMap, title, finalBody, FcmMessageType.DEPARTMENT, departmentNotice.getId(), path)
         );
     }
 

@@ -48,6 +48,9 @@ class AgentReminderServiceTest {
     @Mock
     private TimeTableService timeTableService;
 
+    @Mock
+    private kr.inuappcenterportal.inuportal.domain.agent.recipe.AgentRecipeRunner agentRecipeRunner;
+
     @Spy
     private ObjectMapper objectMapper = new ObjectMapper();
 
@@ -431,5 +434,184 @@ class AgentReminderServiceTest {
 
         // then: FCM 발송이 호출되지 않아야 함
         verify(fcmService, never()).sendDailyBriefNotification(any(), any(), any(), any(), any());
+    }
+
+    private static final String RECIPE = "{\"version\":1,\"goal\":\"장학 새 글\",\"steps\":[{\"tool\":\"search_notices\",\"args\":{}}]}";
+
+    private AgentReminder recipeReminder(Member member, String time) {
+        return AgentReminder.builder()
+                .member(member).title("장학 새 글").targetTime(time)
+                .repeatType(AgentReminderRepeatType.EVERYDAY).targetTool("AGENT_RECIPE")
+                .toolParamsJson(RECIPE).route("/mypage/notification/daily-brief?tab=agent").enabled(true).build();
+    }
+
+    @Test
+    @DisplayName("AGENT_RECIPE는 인팁 도구 레지스트리에 없어도 레시피와 함께 단독으로 등록된다")
+    void createReminder_agentRecipe() {
+        Member member = createTestMember(1L);
+        given(agentReminderRepository.save(any(AgentReminder.class))).willAnswer(inv -> inv.getArgument(0));
+
+        AgentReminderDto dto = agentReminderService.createReminder(member, "장학 새 글", "08:00",
+                AgentReminderRepeatType.EVERYDAY, "AGENT_RECIPE", RECIPE, null, null, "/");
+
+        assertThat(dto.targetTool()).isEqualTo("AGENT_RECIPE");
+        verify(agentToolRegistry, never()).findTool("AGENT_RECIPE");
+        assertThatThrownBy(() -> agentReminderService.createReminder(member, "x", "08:00",
+                AgentReminderRepeatType.EVERYDAY, "AGENT_RECIPE,WEATHER", RECIPE, null, null, "/"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> agentReminderService.createReminder(member, "x", "08:00",
+                AgentReminderRepeatType.EVERYDAY, "AGENT_RECIPE", null, null, null, "/"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("스케줄러: AGENT_RECIPE는 비동기 실행기로 넘기고 직접 발송하지 않는다")
+    void dispatchDueReminders_agentRecipe_submitsAsync() {
+        Member member = createTestMember(1L);
+        String now = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"));
+        AgentReminder reminder = recipeReminder(member, now);
+        given(agentReminderRepository.findAllActive()).willReturn(List.of(reminder));
+
+        agentReminderService.dispatchDueReminders();
+
+        verify(agentRecipeRunner, times(1)).submit(any(), eq(false));
+        verify(agentToolRegistry, never()).execute(anyString(), any(), anyMap());
+        verifyNoInteractions(fcmService);
+        assertThat(reminder.getLastSentTime()).isEqualTo(now);
+    }
+
+    @Test
+    @DisplayName("수정: AGENT_RECIPE 행의 레시피는 바뀌지 않고 시간·제목만 바뀐다")
+    void updateReminder_agentRecipe_keepsRecipe() {
+        Member member = createTestMember(1L);
+        AgentReminder reminder = recipeReminder(member, "08:00");
+        given(agentReminderRepository.findByIdAndMemberId(5L, 1L)).willReturn(Optional.of(reminder));
+
+        AgentReminderUpdateRequestDto req = new AgentReminderUpdateRequestDto("새 제목", "09:30", null,
+                "WEATHER", "{\"iconType\":\"sun\"}", null, null, null, null, null);
+        agentReminderService.updateReminder(5L, member, req);
+
+        assertThat(reminder.getToolParamsJson()).isEqualTo(RECIPE);
+        assertThat(reminder.getTargetTool()).isEqualTo("AGENT_RECIPE");
+        assertThat(reminder.getTargetTime()).isEqualTo("09:30");
+        assertThat(reminder.getTitle()).isEqualTo("새 제목");
+    }
+
+    @Test
+    @DisplayName("AGENT_RECIPE는 회원당 5개를 넘으면 등록이 거부된다")
+    void createReminder_agentRecipe_limit() {
+        Member member = createTestMember(1L);
+        List<AgentReminder> five = new ArrayList<>();
+        for (int i = 0; i < 5; i++) five.add(recipeReminder(member, "08:00"));
+        given(agentReminderRepository.findAllByMemberIdOrderByCreatedAtDesc(1L)).willReturn(five);
+
+        assertThatThrownBy(() -> agentReminderService.createReminder(member, "x", "08:00",
+                AgentReminderRepeatType.EVERYDAY, "AGENT_RECIPE", RECIPE, null, null, "/"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("최대 5개");
+        verify(agentReminderRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("일반 개인 리마인더(REMINDER)와 targetDate(ONCE) 등록 성공")
+    void createReminder_personalWithTargetDate_success() {
+        Member member = createTestMember(1L);
+        given(agentReminderRepository.save(any(AgentReminder.class)))
+                .willAnswer(inv -> inv.getArgument(0));
+
+        AgentReminderDto dto = agentReminderService.createReminder(
+                member,
+                "QA 테스트 확인",
+                "09:00",
+                AgentReminderRepeatType.ONCE,
+                "REMINDER",
+                "{\"message\":\"내일 9시 QA 확인\"}",
+                null,
+                null,
+                null,
+                "/",
+                "2026-12-15"
+        );
+
+        assertThat(dto.targetTool()).isEqualTo("REMINDER");
+        assertThat(dto.repeatType()).isEqualTo(AgentReminderRepeatType.ONCE);
+        assertThat(dto.toolParamsJson()).contains("\"targetDate\":\"2026-12-15\"");
+        assertThat(dto.toolParamsJson()).contains("\"message\":\"내일 9시 QA 확인\"");
+        verify(agentToolRegistry, never()).findTool(anyString());
+    }
+
+    @Test
+    @DisplayName("잘못된 targetDate 형식이면 IllegalArgumentException 발생")
+    void createReminder_invalidTargetDate_throws() {
+        Member member = createTestMember(1L);
+
+        assertThatThrownBy(() -> agentReminderService.createReminder(
+                member,
+                "QA 테스트 확인",
+                "09:00",
+                AgentReminderRepeatType.ONCE,
+                "REMINDER",
+                "{}",
+                null,
+                null,
+                null,
+                "/",
+                "2026/12/15"
+        ))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("targetDate");
+        verify(agentReminderRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("targetDate가 지정된 1회성 알림은 해당 날짜에만 발송 대상이 된다")
+    void isReminderDue_respectsTargetDate() {
+        Member member = createTestMember(1L);
+        AgentReminder reminder = AgentReminder.builder()
+                .member(member)
+                .title("QA 테스트 확인")
+                .targetTime("09:00")
+                .repeatType(AgentReminderRepeatType.ONCE)
+                .targetTool("REMINDER")
+                .toolParamsJson("{\"targetDate\":\"2026-12-15\"}")
+                .enabled(true)
+                .build();
+
+        assertThat(agentReminderService.isReminderDue(
+                reminder, LocalDate.of(2026, 12, 14), LocalTime.of(9, 0))).isFalse();
+        assertThat(agentReminderService.isReminderDue(
+                reminder, LocalDate.of(2026, 12, 15), LocalTime.of(9, 0))).isTrue();
+    }
+
+    @Test
+    @DisplayName("일반 개인 리마인더(REMINDER) 발송 시 도구 호출 없이 FCM 푸시 후 ONCE 비활성화")
+    void dispatchDueReminders_personalReminder_sendsFcmAndDisablesOnce() {
+        Member member = createTestMember(1L);
+        LocalDate today = LocalDate.now();
+        String nowStr = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"));
+        AgentReminder reminder = AgentReminder.builder()
+                .member(member)
+                .title("QA 테스트 확인")
+                .targetTime(nowStr)
+                .repeatType(AgentReminderRepeatType.ONCE)
+                .targetTool("REMINDER")
+                .toolParamsJson("{\"targetDate\":\"" + today + "\",\"message\":\"리마인더 본문\"}")
+                .route("/mypage")
+                .enabled(true)
+                .build();
+        given(agentReminderRepository.findAllActive()).willReturn(List.of(reminder));
+
+        agentReminderService.dispatchDueReminders();
+
+        verify(agentToolRegistry, never()).execute(anyString(), any(), anyMap());
+        verify(fcmService, times(1)).sendDailyBriefNotification(
+                eq(1L),
+                eq("QA 테스트 확인"),
+                eq("리마인더 본문"),
+                eq(FcmMessageType.AGENT_CUSTOM_REMINDER),
+                eq("/mypage")
+        );
+        assertThat(reminder.isEnabled()).isFalse();
+        assertThat(reminder.getLastSentDate()).isEqualTo(today);
     }
 }

@@ -1,5 +1,6 @@
 package kr.inuappcenterportal.inuportal.domain.member.model;
 
+import kr.inuappcenterportal.inuportal.domain.member.enums.MemberType;
 import kr.inuappcenterportal.inuportal.domain.member.enums.RealNameSource;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
@@ -43,12 +44,34 @@ import java.util.stream.Collectors;
 @Table(name = "member")
 public class Member implements UserDetails {
 
+    public static final String WITHDRAWN_NICKNAME = "탈퇴한 사용자";
+    private static final String WITHDRAWN_STUDENT_ID_PREFIX = "withdrawn_";
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
     @Column(nullable = false, name = "student_id")
     private String studentId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "member_type", nullable = false, length = 20)
+    private MemberType memberType = MemberType.STUDENT;
+
+    @Column(name = "onboarding_completed", nullable = false)
+    private Boolean onboardingCompleted = false;
+
+    @Column(name = "is_academic_verified", nullable = false)
+    private Boolean isAcademicVerified = false;
+
+    @Column(name = "exam_no", length = 30)
+    private String examNo;
+
+    @Column(name = "freshman_verify_hash", length = 64)
+    private String freshmanVerifyHash;
+
+    @Column(name = "freshman_expires_at")
+    private LocalDateTime freshmanExpiresAt;
 
     @Column(nullable = false)
     private String nickname;
@@ -97,6 +120,10 @@ public class Member implements UserDetails {
 
     @Column(name = "location_updated_at")
     private LocalDateTime locationUpdatedAt;
+
+    // 탈퇴 일시. 값이 있으면 탈퇴한 회원이다. 게시글·댓글의 FK를 지키려고 레코드는 남기고 개인정보만 지운다.
+    @Column(name = "deleted_at")
+    private LocalDateTime deletedAt;
 
     @OneToMany(mappedBy = "member", fetch = FetchType.LAZY, cascade = jakarta.persistence.CascadeType.ALL)
     private List<Scrap> scraps;
@@ -217,6 +244,34 @@ public class Member implements UserDetails {
         this.locationUpdatedAt = LocalDateTime.now();
     }
 
+    public boolean isWithdrawn() {
+        return this.deletedAt != null;
+    }
+
+    // 회원탈퇴: 개인을 알아볼 수 있는 정보를 지우고 탈퇴 일시를 남긴다.
+    // 닉네임을 바꿔 두면 게시글·댓글·채팅 등 닉네임을 보여주는 모든 곳에 '탈퇴한 사용자'로 나온다.
+    // 학번은 null이 안 되므로 복원할 수 없는 값으로 바꾼다. 같은 학번으로 다시 로그인하면 새 계정이 만들어진다.
+    public void withdraw(LocalDateTime now) {
+        this.studentId = WITHDRAWN_STUDENT_ID_PREFIX + this.id;
+        this.nickname = WITHDRAWN_NICKNAME;
+        this.realName = null;
+        this.realNameSource = null;
+        this.fireId = 1L;
+        this.department = null;
+        this.schoolDepartment = null;
+        this.chatPushEnabled = false;
+        this.nearbyVisibility = false;
+        this.latitude = null;
+        this.longitude = null;
+        this.locationUpdatedAt = null;
+        this.examNo = null;
+        this.freshmanVerifyHash = null;
+        this.freshmanExpiresAt = null;
+        this.roles = new ArrayList<>();
+        this.deletedAt = now;
+        this.profileModifiedAt = now;
+    }
+
     public String getMaskedStudentId() {
         if (this.studentId == null || this.studentId.length() < 6) {
             return this.studentId;
@@ -285,6 +340,83 @@ public class Member implements UserDetails {
 
     @Override
     public boolean isEnabled() {
-        return true;
+        return !isWithdrawn();
+    }
+
+    public void setMemberType(MemberType memberType) {
+        this.memberType = memberType;
+    }
+
+    public void setIsAcademicVerified(Boolean isAcademicVerified) {
+        this.isAcademicVerified = isAcademicVerified;
+    }
+
+    public void setExamNo(String examNo) {
+        this.examNo = examNo;
+    }
+
+    public void setFreshmanVerifyHash(String freshmanVerifyHash) {
+        this.freshmanVerifyHash = freshmanVerifyHash;
+    }
+
+    public void setFreshmanExpiresAt(LocalDateTime freshmanExpiresAt) {
+        this.freshmanExpiresAt = freshmanExpiresAt;
+    }
+
+    public boolean isFreshmanExpired(LocalDateTime now) {
+        return this.memberType == MemberType.FRESHMAN
+                && this.freshmanExpiresAt != null
+                && now.isAfter(this.freshmanExpiresAt);
+    }
+
+    public static LocalDateTime calculateFreshmanExpiresAt(LocalDateTime now) {
+        int admissionYear = now.getMonthValue() >= 11 ? now.getYear() + 1 : now.getYear();
+        return LocalDateTime.of(admissionYear, 3, 31, 23, 59, 59);
+    }
+
+    public void completeOnboarding(String nickname, Long fireId, String realName, RealNameSource source, SchoolDepartment dept, Boolean isVerified) {
+        this.nickname = nickname;
+        this.fireId = fireId;
+        this.realName = realName;
+        this.realNameSource = source;
+        this.schoolDepartment = dept;
+        this.isAcademicVerified = isVerified;
+        this.onboardingCompleted = true;
+        touchProfileModifiedAt();
+    }
+
+    public void upgradeFromFreshman(String regularStudentId) {
+        this.studentId = regularStudentId;
+        this.memberType = MemberType.STUDENT;
+        this.isAcademicVerified = true;
+        this.onboardingCompleted = true;
+        this.freshmanExpiresAt = null;
+        this.freshmanVerifyHash = null;
+        touchProfileModifiedAt();
+    }
+
+    public void upgradeToStudent(String officialStudentId, String realName, SchoolDepartment schoolDept) {
+        this.studentId = officialStudentId;
+        this.memberType = MemberType.STUDENT;
+        this.isAcademicVerified = true;
+        this.onboardingCompleted = true;
+        this.freshmanExpiresAt = null;
+        this.freshmanVerifyHash = null;
+        if (realName != null && !realName.isBlank()) {
+            this.realName = realName;
+            this.realNameSource = RealNameSource.PORTAL_SCRAPE;
+        }
+        if (schoolDept != null) {
+            this.schoolDepartment = schoolDept;
+        }
+        touchProfileModifiedAt();
+    }
+
+    public void syncOfficialAcademic(String officialName, SchoolDepartment dept) {
+        this.realName = officialName;
+        this.realNameSource = RealNameSource.PORTAL_SCRAPE;
+        this.schoolDepartment = dept;
+        this.isAcademicVerified = true;
+        touchProfileModifiedAt();
     }
 }

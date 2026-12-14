@@ -6,6 +6,8 @@ import kr.inuappcenterportal.inuportal.domain.agent.dto.AgentReminderDto;
 import kr.inuappcenterportal.inuportal.domain.agent.dto.AgentReminderUpdateRequestDto;
 import kr.inuappcenterportal.inuportal.domain.agent.enums.AgentReminderRepeatType;
 import kr.inuappcenterportal.inuportal.domain.agent.model.AgentReminder;
+import kr.inuappcenterportal.inuportal.domain.agent.recipe.AgentRecipe;
+import kr.inuappcenterportal.inuportal.domain.agent.recipe.AgentRecipeRunner;
 import kr.inuappcenterportal.inuportal.domain.agent.repository.AgentReminderRepository;
 import kr.inuappcenterportal.inuportal.domain.agent.tool.AgentTool;
 import kr.inuappcenterportal.inuportal.domain.agent.tool.AgentToolRegistry;
@@ -34,22 +36,48 @@ public class AgentReminderService {
     private final FcmService fcmService;
     private final ObjectMapper objectMapper;
     private final TimeTableService timeTableService;
+    private final AgentRecipeRunner agentRecipeRunner;
 
     public AgentReminderService(
             AgentReminderRepository agentReminderRepository,
             @Lazy AgentToolRegistry agentToolRegistry,
             FcmService fcmService,
             ObjectMapper objectMapper,
-            TimeTableService timeTableService
+            TimeTableService timeTableService,
+            @Lazy AgentRecipeRunner agentRecipeRunner
     ) {
         this.agentReminderRepository = agentReminderRepository;
         this.agentToolRegistry = agentToolRegistry;
         this.fcmService = fcmService;
         this.objectMapper = objectMapper;
         this.timeTableService = timeTableService;
+        this.agentRecipeRunner = agentRecipeRunner;
     }
 
     private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("HH:mm");
+    public static final String PERSONAL_REMINDER_TOOL = "REMINDER";
+
+    private static String normalizeTargetToolKey(String rawTool) {
+        String toolKey = rawTool != null ? rawTool.toUpperCase().trim() : "";
+        if ("MEMO".equals(toolKey) || "CUSTOM".equals(toolKey)) {
+            return PERSONAL_REMINDER_TOOL;
+        }
+        return toolKey;
+    }
+
+    private String mergeTargetDateParam(String toolParamsJson, String targetDate) {
+        if (targetDate == null || targetDate.isBlank()) {
+            return toolParamsJson;
+        }
+        LocalDate parsed = LocalDate.parse(targetDate.trim());
+        Map<String, Object> merged = new LinkedHashMap<>(parseParams(toolParamsJson));
+        merged.put("targetDate", parsed.toString());
+        try {
+            return objectMapper.writeValueAsString(merged);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("알림 파라미터 직렬화에 실패했습니다.");
+        }
+    }
 
     @Transactional(readOnly = true)
     public List<AgentReminderDto> getMyReminders(Member member) {
@@ -75,18 +103,54 @@ public class AgentReminderService {
             String bodyTemplate,
             String route
     ) {
+        return createReminder(member, title, targetTime, repeatType, targetTool, toolParamsJson, schedulesJson, titleTemplate, bodyTemplate, route, null);
+    }
+
+    @Transactional
+    public AgentReminderDto createReminder(
+            Member member,
+            String title,
+            String targetTime,
+            AgentReminderRepeatType repeatType,
+            String targetTool,
+            String toolParamsJson,
+            String schedulesJson,
+            String titleTemplate,
+            String bodyTemplate,
+            String route,
+            String targetDate
+    ) {
         if (member == null) {
             throw new MyException(MyErrorCode.USER_NOT_FOUND);
         }
 
         // 도구 존재 여부 검증 (정직성 가드레일: 없는 도구 등록 방지, 쉼표 구분 다중 도구 지원)
-        String toolKey = targetTool != null ? targetTool.toUpperCase().trim() : "";
+        String toolKey = normalizeTargetToolKey(targetTool);
         List<String> tools = Arrays.stream(toolKey.split(","))
                 .map(String::trim)
                 .filter(s -> !s.isBlank())
                 .toList();
-        if (tools.isEmpty() || tools.stream().anyMatch(t -> agentToolRegistry.findTool(t).isEmpty())) {
+        boolean isPersonalReminder = tools.size() == 1 && PERSONAL_REMINDER_TOOL.equals(tools.get(0));
+        // AGENT_RECIPE는 에이전트 서버가 실행하는 예약 작업이다(인팁 AI 도구 목록에는 노출하지 않는다). 다른 도구와 섞을 수 없다.
+        if (tools.contains(AgentRecipe.TARGET_TOOL)) {
+            if (tools.size() != 1 || toolParamsJson == null || toolParamsJson.isBlank()) {
+                throw new IllegalArgumentException("에이전트 작업(AGENT_RECIPE)은 레시피와 함께 단독으로 등록해야 합니다.");
+            }
+            long existing = agentReminderRepository.findAllByMemberIdOrderByCreatedAtDesc(member.getId()).stream()
+                    .filter(r -> AgentRecipe.is(r.getTargetTool()))
+                    .count();
+            if (existing >= AgentRecipe.MAX_PER_MEMBER) {
+                throw new IllegalArgumentException(String.format("에이전트 작업은 최대 %d개까지 만들 수 있어요.", AgentRecipe.MAX_PER_MEMBER));
+            }
+        } else if (!isPersonalReminder && (tools.isEmpty() || tools.stream().anyMatch(t -> agentToolRegistry.findTool(t).isEmpty()))) {
             throw new IllegalArgumentException(String.format("지원하지 않는 기능 도구('%s')가 포함되어 있습니다.", targetTool));
+        }
+
+        String finalParamsJson;
+        try {
+            finalParamsJson = mergeTargetDateParam(toolParamsJson, targetDate);
+        } catch (java.time.format.DateTimeParseException e) {
+            throw new IllegalArgumentException("targetDate 형식이 올바르지 않습니다. (YYYY-MM-DD 형식 필요)");
         }
 
         String finalTargetTime = targetTime;
@@ -108,7 +172,7 @@ public class AgentReminderService {
                 .targetTime(normalizeTime(finalTargetTime))
                 .repeatType(repeatType != null ? repeatType : AgentReminderRepeatType.WEEKDAYS)
                 .targetTool(toolKey)
-                .toolParamsJson(toolParamsJson)
+                .toolParamsJson(finalParamsJson)
                 .schedulesJson(schedulesJson)
                 .titleTemplate(titleTemplate)
                 .bodyTemplate(bodyTemplate)
@@ -141,12 +205,15 @@ public class AgentReminderService {
     public AgentReminderDto updateReminder(Long id, Member member, AgentReminderUpdateRequestDto req) {
         AgentReminder reminder = getMyReminderEntity(id, member);
         String normalizedTime = req.targetTime() != null ? normalizeTime(req.targetTime()) : null;
+        // 에이전트 작업의 레시피(toolParamsJson)는 앱·웹 수정 화면에서 바꾸지 않는다(옛 화면이 날씨 루틴으로 덮어쓰는 것 방지).
+        // targetTool은 원래 수정 대상이 아니다.
+        boolean recipe = AgentRecipe.is(reminder.getTargetTool());
 
         reminder.update(
                 req.title(),
                 normalizedTime,
                 req.repeatType(),
-                req.toolParamsJson(),
+                recipe ? null : req.toolParamsJson(),
                 req.schedulesJson(),
                 req.titleTemplate(),
                 req.bodyTemplate(),
@@ -176,6 +243,10 @@ public class AgentReminderService {
     @Transactional
     public void testDispatchReminder(Long id, Member member) {
         AgentReminder reminder = getMyReminderEntity(id, member);
+        if (AgentRecipe.is(reminder.getTargetTool())) {
+            agentRecipeRunner.submit(reminder.getId(), true);
+            return;
+        }
         sendReminder(reminder, false, null);
     }
 
@@ -197,6 +268,9 @@ public class AgentReminderService {
         }
 
         String toolKey = targetTool != null ? targetTool.toUpperCase().trim() : "TIMETABLE";
+        if (AgentRecipe.is(toolKey)) {
+            throw new IllegalArgumentException("에이전트 작업은 저장한 뒤 테스트 발송할 수 있습니다.");
+        }
         AgentReminder tempReminder = AgentReminder.builder()
                 .member(member)
                 .title(title != null && !title.isBlank() ? title : "AI 맞춤 알림")
@@ -244,6 +318,12 @@ public class AgentReminderService {
                      }
                  }
 
+                 if (AgentRecipe.is(reminder.getTargetTool())) {
+                     // 에이전트 서버 실행은 최대 60초라 별도 실행기로 넘긴다. 같은 분에 다시 넘기지 않도록 먼저 기록한다.
+                     reminder.recordSent(today, currentTimeStr);
+                     agentRecipeRunner.submit(reminder.getId(), false);
+                     continue;
+                 }
                  sendReminder(reminder, true, currentTimeStr);
 
              } catch (Exception e) {
@@ -263,8 +343,21 @@ public class AgentReminderService {
 
          String currentTimeStr = now.format(TIME_FORMATTER);
 
-         // 1. toolParamsJson 내 triggers 검사
+         // 1. toolParamsJson 내 targetDate 및 triggers 검사
          Map<String, Object> params = parseParams(reminder.getToolParamsJson());
+         Object targetDateObj = params.get("targetDate");
+         if (targetDateObj != null && !String.valueOf(targetDateObj).isBlank()) {
+             try {
+                 LocalDate scheduledDate = LocalDate.parse(String.valueOf(targetDateObj).trim());
+                 if (!today.equals(scheduledDate)) {
+                     return false;
+                 }
+             } catch (Exception e) {
+                 log.warn("[AgentReminderService] 잘못된 targetDate 형식: reminderId={}, targetDate={}",
+                         reminder.getId(), targetDateObj);
+                 return false;
+             }
+         }
          Object triggersObj = params.get("triggers");
 
          if (triggersObj instanceof List<?> triggerList && !triggerList.isEmpty()) {
@@ -381,6 +474,31 @@ public class AgentReminderService {
         LocalDate today = LocalDate.now();
         String targetTool = reminder.getTargetTool();
         Map<String, Object> params = parseParams(reminder.getToolParamsJson());
+
+        if (PERSONAL_REMINDER_TOOL.equalsIgnoreCase(targetTool)) {
+            Object msgObj = params.get("message");
+            String body = (msgObj != null && !String.valueOf(msgObj).isBlank())
+                    ? String.valueOf(msgObj)
+                    : (reminder.getBodyTemplate() != null && !reminder.getBodyTemplate().isBlank()
+                        ? reminder.getBodyTemplate()
+                        : reminder.getTitle());
+            String pushTitle = (reminder.getTitle() != null && !reminder.getTitle().isBlank())
+                    ? reminder.getTitle()
+                    : "AI 맞춤 알림";
+            fcmService.sendDailyBriefNotification(
+                    reminder.getMember().getId(),
+                    pushTitle,
+                    body,
+                    FcmMessageType.AGENT_CUSTOM_REMINDER,
+                    reminder.getRoute()
+            );
+            if (recordDate) {
+                reminder.recordSent(today, sentTime);
+            }
+            log.info("[AgentReminderService] 일반 개인 리마인더 발송 완료: reminderId={}, memberId={}, title={}",
+                    reminder.getId(), reminder.getMember().getId(), pushTitle);
+            return;
+        }
 
         List<String> toolNames = new ArrayList<>();
         if (targetTool != null && targetTool.contains(",")) {

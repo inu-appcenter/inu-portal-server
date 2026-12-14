@@ -73,6 +73,21 @@ public class AsyncConfig {
         return executor;
     }
 
+    @Bean(name = "agentJobExecutor")
+    public Executor agentJobExecutor() {
+        // 에이전트 예약 작업(AGENT_RECIPE): 한 건이 최대 60초 걸리므로 매분 스케줄러와 분리한다
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(4);
+        executor.setMaxPoolSize(8);
+        executor.setQueueCapacity(500);
+        executor.setThreadNamePrefix("AGENT-JOB-");
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.DiscardOldestPolicy());
+        executor.setWaitForTasksToCompleteOnShutdown(true);
+        executor.setAwaitTerminationSeconds(30);
+        executor.initialize();
+        return executor;
+    }
+
     @Bean(name = "notificationViewExecutor")
     public Executor notificationViewExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
