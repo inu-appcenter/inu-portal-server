@@ -84,6 +84,9 @@ public class Member implements UserDetails {
     @Column(name = "real_name_source", length = 20)
     private RealNameSource realNameSource;
 
+    @Column(name = "real_name_edit_count", nullable = false, columnDefinition = "int default 0")
+    private Integer realNameEditCount = 0;
+
     @Enumerated(EnumType.STRING)
     private Department department;
 
@@ -173,6 +176,31 @@ public class Member implements UserDetails {
         touchProfileModifiedAt();
     }
 
+    public int getRealNameEditCountValue() {
+        return this.realNameEditCount == null ? 0 : this.realNameEditCount;
+    }
+
+    public void incrementRealNameEditCount() {
+        this.realNameEditCount = getRealNameEditCountValue() + 1;
+    }
+
+    public boolean isPortalVerifiedRealName() {
+        return Boolean.TRUE.equals(this.isAcademicVerified)
+                && this.realNameSource == RealNameSource.PORTAL_SCRAPE
+                && this.realName != null
+                && !this.realName.isBlank();
+    }
+
+    public boolean canEditRealName() {
+        if (isPortalVerifiedRealName()) {
+            return false;
+        }
+        if (this.realName != null && !this.realName.isBlank() && getRealNameEditCountValue() >= 1) {
+            return false;
+        }
+        return true;
+    }
+
     // 표시 이름: 실명이 있으면 실명, 없으면 닉네임
     public String getDisplayName() {
         return this.realName != null ? this.realName : this.nickname;
@@ -256,6 +284,7 @@ public class Member implements UserDetails {
         this.nickname = WITHDRAWN_NICKNAME;
         this.realName = null;
         this.realNameSource = null;
+        this.realNameEditCount = 0;
         this.fireId = 1L;
         this.department = null;
         this.schoolDepartment = null;
