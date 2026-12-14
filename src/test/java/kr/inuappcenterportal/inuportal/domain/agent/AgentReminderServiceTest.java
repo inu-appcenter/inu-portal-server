@@ -511,4 +511,107 @@ class AgentReminderServiceTest {
                 .hasMessageContaining("최대 5개");
         verify(agentReminderRepository, never()).save(any());
     }
+
+    @Test
+    @DisplayName("일반 개인 리마인더(REMINDER)와 targetDate(ONCE) 등록 성공")
+    void createReminder_personalWithTargetDate_success() {
+        Member member = createTestMember(1L);
+        given(agentReminderRepository.save(any(AgentReminder.class)))
+                .willAnswer(inv -> inv.getArgument(0));
+
+        AgentReminderDto dto = agentReminderService.createReminder(
+                member,
+                "QA 테스트 확인",
+                "09:00",
+                AgentReminderRepeatType.ONCE,
+                "REMINDER",
+                "{\"message\":\"내일 9시 QA 확인\"}",
+                null,
+                null,
+                null,
+                "/",
+                "2026-12-15"
+        );
+
+        assertThat(dto.targetTool()).isEqualTo("REMINDER");
+        assertThat(dto.repeatType()).isEqualTo(AgentReminderRepeatType.ONCE);
+        assertThat(dto.toolParamsJson()).contains("\"targetDate\":\"2026-12-15\"");
+        assertThat(dto.toolParamsJson()).contains("\"message\":\"내일 9시 QA 확인\"");
+        verify(agentToolRegistry, never()).findTool(anyString());
+    }
+
+    @Test
+    @DisplayName("잘못된 targetDate 형식이면 IllegalArgumentException 발생")
+    void createReminder_invalidTargetDate_throws() {
+        Member member = createTestMember(1L);
+
+        assertThatThrownBy(() -> agentReminderService.createReminder(
+                member,
+                "QA 테스트 확인",
+                "09:00",
+                AgentReminderRepeatType.ONCE,
+                "REMINDER",
+                "{}",
+                null,
+                null,
+                null,
+                "/",
+                "2026/12/15"
+        ))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("targetDate");
+        verify(agentReminderRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("targetDate가 지정된 1회성 알림은 해당 날짜에만 발송 대상이 된다")
+    void isReminderDue_respectsTargetDate() {
+        Member member = createTestMember(1L);
+        AgentReminder reminder = AgentReminder.builder()
+                .member(member)
+                .title("QA 테스트 확인")
+                .targetTime("09:00")
+                .repeatType(AgentReminderRepeatType.ONCE)
+                .targetTool("REMINDER")
+                .toolParamsJson("{\"targetDate\":\"2026-12-15\"}")
+                .enabled(true)
+                .build();
+
+        assertThat(agentReminderService.isReminderDue(
+                reminder, LocalDate.of(2026, 12, 14), LocalTime.of(9, 0))).isFalse();
+        assertThat(agentReminderService.isReminderDue(
+                reminder, LocalDate.of(2026, 12, 15), LocalTime.of(9, 0))).isTrue();
+    }
+
+    @Test
+    @DisplayName("일반 개인 리마인더(REMINDER) 발송 시 도구 호출 없이 FCM 푸시 후 ONCE 비활성화")
+    void dispatchDueReminders_personalReminder_sendsFcmAndDisablesOnce() {
+        Member member = createTestMember(1L);
+        LocalDate today = LocalDate.now();
+        String nowStr = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"));
+        AgentReminder reminder = AgentReminder.builder()
+                .member(member)
+                .title("QA 테스트 확인")
+                .targetTime(nowStr)
+                .repeatType(AgentReminderRepeatType.ONCE)
+                .targetTool("REMINDER")
+                .toolParamsJson("{\"targetDate\":\"" + today + "\",\"message\":\"리마인더 본문\"}")
+                .route("/mypage")
+                .enabled(true)
+                .build();
+        given(agentReminderRepository.findAllActive()).willReturn(List.of(reminder));
+
+        agentReminderService.dispatchDueReminders();
+
+        verify(agentToolRegistry, never()).execute(anyString(), any(), anyMap());
+        verify(fcmService, times(1)).sendDailyBriefNotification(
+                eq(1L),
+                eq("QA 테스트 확인"),
+                eq("리마인더 본문"),
+                eq(FcmMessageType.AGENT_CUSTOM_REMINDER),
+                eq("/mypage")
+        );
+        assertThat(reminder.isEnabled()).isFalse();
+        assertThat(reminder.getLastSentDate()).isEqualTo(today);
+    }
 }
