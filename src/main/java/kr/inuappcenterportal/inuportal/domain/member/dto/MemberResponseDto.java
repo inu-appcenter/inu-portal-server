@@ -72,6 +72,12 @@ public class MemberResponseDto {
     @Schema(description = "공식 학적 인증 여부")
     private Boolean isAcademicVerified;
 
+    @Schema(description = "실명 수정 횟수")
+    private Integer realNameEditCount;
+
+    @Schema(description = "실명 수정 가능 여부 (포털 인증 완료 또는 1회 수정 소진 시 false)")
+    private boolean canEditRealName;
+
     @Schema(description = "수험번호 (신입생)")
     private String examNo;
 
@@ -100,6 +106,8 @@ public class MemberResponseDto {
         this.onboardingCompleted = Boolean.TRUE.equals(member.getOnboardingCompleted());
         this.needsOnboarding = !this.onboardingCompleted;
         this.isAcademicVerified = Boolean.TRUE.equals(member.getIsAcademicVerified());
+        this.realNameEditCount = member.getRealNameEditCountValue();
+        this.canEditRealName = member.canEditRealName();
         this.examNo = member.getExamNo();
     }
 

@@ -141,18 +141,33 @@ public class MemberService {
     // PORTAL_SCRAPE면 약관 버전이 필요하고 동의 기록을 시각과 함께 남긴다.
     private void updateRealName(Member member, MemberUpdateNicknameDto dto) {
         LocalDateTime now = LocalDateTime.now();
-        if (dto.getRealName().isEmpty()) {
+        String incoming = dto.getRealName() == null ? "" : dto.getRealName().trim();
+        String current = member.getRealName() == null ? "" : member.getRealName().trim();
+        if (incoming.equals(current)) {
+            return;
+        }
+        if (member.isPortalVerifiedRealName()) {
+            throw new MyException(MyErrorCode.REAL_NAME_VERIFIED_LOCKED);
+        }
+        boolean hadExistingRealName = !current.isEmpty();
+        if (hadExistingRealName && member.getRealNameEditCountValue() >= 1) {
+            throw new MyException(MyErrorCode.REAL_NAME_EDIT_LIMIT_EXCEEDED);
+        }
+
+        if (incoming.isEmpty()) {
             if (member.getRealNameSource() == RealNameSource.PORTAL_SCRAPE) {
                 memberNameConsentRepository.save(MemberNameConsent.withdraw(member.getId(), now));
             }
             member.clearRealName();
+            if (hadExistingRealName) {
+                member.incrementRealNameEditCount();
+            }
             return;
         }
-        String realName = dto.getRealName().trim();
-        if (!REAL_NAME_PATTERN.matcher(realName).matches()) {
+        if (!REAL_NAME_PATTERN.matcher(incoming).matches()) {
             throw new MyException(MyErrorCode.INVALID_REAL_NAME);
         }
-        validateRealNameKeywords(realName);
+        validateRealNameKeywords(incoming);
         if (dto.getRealNameSource() == null) {
             throw new MyException(MyErrorCode.REAL_NAME_SOURCE_REQUIRED);
         }
@@ -166,7 +181,10 @@ public class MemberService {
             }
             memberNameConsentRepository.save(MemberNameConsent.agree(member.getId(), dto.getConsentTermsVersion(), now));
         }
-        member.updateRealName(realName, dto.getRealNameSource());
+        member.updateRealName(incoming, dto.getRealNameSource());
+        if (hadExistingRealName) {
+            member.incrementRealNameEditCount();
+        }
     }
 
     @Transactional
