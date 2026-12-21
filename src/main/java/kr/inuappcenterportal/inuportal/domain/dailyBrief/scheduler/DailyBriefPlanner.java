@@ -66,12 +66,13 @@ public class DailyBriefPlanner {
     @Transactional(readOnly = true)
     public List<BriefNotification> planPreClassAlerts() {
         List<BriefNotification> notifications = new ArrayList<>();
-        Optional<Semester> openSemesterOpt = semesterService.resolveCurrentSemester();
-        if (openSemesterOpt.isEmpty()) {
+        // 학기 기간 밖(방학 등)에는 지난·다음 학기 시간표로 알림을 보내지 않는다.
+        Optional<Semester> semesterInSession = semesterService.findSemesterInSession();
+        if (semesterInSession.isEmpty()) {
             return notifications;
         }
 
-        Semester currentSemester = openSemesterOpt.get();
+        Semester currentSemester = semesterInSession.get();
         DayOfWeek today = toDomainDayOfWeek(LocalDate.now(SEOUL).getDayOfWeek());
         if (today == null) {
             return notifications;
@@ -148,12 +149,13 @@ public class DailyBriefPlanner {
     @Transactional(readOnly = true)
     public List<BriefNotification> planDailyClassBriefing() {
         List<BriefNotification> notifications = new ArrayList<>();
-        Optional<Semester> openSemesterOpt = semesterService.resolveCurrentSemester();
-        if (openSemesterOpt.isEmpty()) {
+        // 학기 기간 밖(방학 등)에는 지난·다음 학기 시간표로 알림을 보내지 않는다.
+        Optional<Semester> semesterInSession = semesterService.findSemesterInSession();
+        if (semesterInSession.isEmpty()) {
             return notifications;
         }
 
-        Semester currentSemester = openSemesterOpt.get();
+        Semester currentSemester = semesterInSession.get();
         DayOfWeek today = toDomainDayOfWeek(LocalDate.now(SEOUL).getDayOfWeek());
         if (today == null) {
             return notifications;

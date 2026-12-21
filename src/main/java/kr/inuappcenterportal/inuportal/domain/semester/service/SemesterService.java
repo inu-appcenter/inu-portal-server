@@ -61,14 +61,27 @@ public class SemesterService {
         LocalDate today = LocalDate.now(clock);
         List<Semester> all = semesterRepository.findAllByOrderByStartDateDesc();
 
-        return all.stream()
-                .filter(s -> s.getStartDate() != null && s.getEndDate() != null)
-                .filter(s -> !today.isBefore(s.getStartDate()) && !today.isAfter(s.getEndDate()))
-                .findFirst()
+        return findInSession(all, today)
                 .or(() -> all.stream()
                         .filter(s -> s.getStatus() == SemesterStatus.OPEN)
                         .findFirst())
                 .or(() -> all.stream().findFirst());
+    }
+
+    /**
+     * 오늘이 학기 기간(시작일~종료일) 안에 있을 때만 그 학기를 반환한다. 방학 등 공백기에는 비어 있다.
+     * {@link #resolveCurrentSemester()}와 달리 폴백하지 않으므로, 수업 알림처럼 학기 중에만 해야 하는 일에 쓴다.
+     */
+    @Transactional(readOnly = true)
+    public Optional<Semester> findSemesterInSession() {
+        return findInSession(semesterRepository.findAllByOrderByStartDateDesc(), LocalDate.now(clock));
+    }
+
+    private Optional<Semester> findInSession(List<Semester> semesters, LocalDate today) {
+        return semesters.stream()
+                .filter(s -> s.getStartDate() != null && s.getEndDate() != null)
+                .filter(s -> !today.isBefore(s.getStartDate()) && !today.isAfter(s.getEndDate()))
+                .findFirst();
     }
 
     // 상태 기준 정렬
