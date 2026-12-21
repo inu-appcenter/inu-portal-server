@@ -528,6 +528,48 @@ public class SemesterServiceTest {
         assertThat(semesterService.findSemesterInSession()).contains(endsToday);
     }
 
+    @Test
+    @DisplayName("보강주간이 시작되면 학기 종료일 전이라도 수업 기간이 아닌 것으로 본다.")
+    void 보강주간_수업_기간_제외_테스트() {
+        // Given: TEST_TODAY = 2026-07-01, 학기 06-01~07-05 중 보강주간 06-29~07-05
+        Semester semester = createSemester(
+                2026,
+                SemesterTerm.FIRST,
+                SemesterStatus.OPEN,
+                LocalDate.of(2026, 6, 1),
+                LocalDate.of(2026, 7, 5)
+        );
+        when(semesterRepository.findAllByOrderByStartDateDesc()).thenReturn(List.of(semester));
+        when(scheduleRepository.findAcademicSemesterSchedules(
+                semester.getStartDate(), semester.getEndDate(), "보강주간", "보강주간"
+        )).thenReturn(List.of(createSchedule(6, 29, 7, 5, "1학기 보강주간")));
+
+        // When & Then
+        assertThat(semesterService.findSemesterInSession()).isEmpty();
+        // 학기 자체(화면용 현재 학기)는 그대로다.
+        assertThat(semesterService.resolveCurrentSemester()).contains(semester);
+    }
+
+    @Test
+    @DisplayName("보강주간 전에는 수업 기간으로 본다.")
+    void 보강주간_전_수업_기간_테스트() {
+        // Given: TEST_TODAY = 2026-07-01, 보강주간은 07-06부터
+        Semester semester = createSemester(
+                2026,
+                SemesterTerm.FIRST,
+                SemesterStatus.OPEN,
+                LocalDate.of(2026, 6, 1),
+                LocalDate.of(2026, 7, 12)
+        );
+        when(semesterRepository.findAllByOrderByStartDateDesc()).thenReturn(List.of(semester));
+        when(scheduleRepository.findAcademicSemesterSchedules(
+                semester.getStartDate(), semester.getEndDate(), "보강주간", "보강주간"
+        )).thenReturn(List.of(createSchedule(7, 6, 7, 12, "1학기 보강주간")));
+
+        // When & Then
+        assertThat(semesterService.findSemesterInSession()).contains(semester);
+    }
+
     private Semester createSemester(
             Integer year,
             SemesterTerm term,

@@ -17,6 +17,7 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 
 @Service
@@ -26,6 +27,8 @@ public class SemesterService {
 
     // 이보다 이전 연도의 학기는 오래된 데이터라 목록 조회에서 제외
     private static final int MIN_VISIBLE_YEAR = 2020;
+    // 학기 끝의 보강주간. 학기 중 하루짜리 "보강일"과 구분하려고 "보강주간"으로 찾는다.
+    private static final String MAKEUP_WEEK_KEYWORD = "보강주간";
     private final SemesterRepository semesterRepository;
     private final ScheduleRepository scheduleRepository;
     private final CourseOfferingRepository courseOfferingRepository;
@@ -69,12 +72,29 @@ public class SemesterService {
     }
 
     /**
-     * 오늘이 학기 기간(시작일~종료일) 안에 있을 때만 그 학기를 반환한다. 방학 등 공백기에는 비어 있다.
+     * 오늘이 학기 수업 기간 안에 있을 때만 그 학기를 반환한다. 방학 등 공백기에는 비어 있다.
      * {@link #resolveCurrentSemester()}와 달리 폴백하지 않으므로, 수업 알림처럼 학기 중에만 해야 하는 일에 쓴다.
+     *
+     * <p>학기 종료일(다음 계절학기 개강 전날)에는 보강주간이 들어 있다. 학사일정에 그 학기의 보강주간이 있으면
+     * 보강주간 시작일부터는 수업 기간이 아닌 것으로 본다. 학기 자체의 기간과 상태는 바꾸지 않는다.
      */
     @Transactional(readOnly = true)
     public Optional<Semester> findSemesterInSession() {
-        return findInSession(semesterRepository.findAllByOrderByStartDateDesc(), LocalDate.now(clock));
+        LocalDate today = LocalDate.now(clock);
+        return findInSession(semesterRepository.findAllByOrderByStartDateDesc(), today)
+                .filter(semester -> !isInMakeupWeek(semester, today));
+    }
+
+    private boolean isInMakeupWeek(Semester semester, LocalDate today) {
+        return scheduleRepository.findAcademicSemesterSchedules(
+                        semester.getStartDate(),
+                        semester.getEndDate(),
+                        MAKEUP_WEEK_KEYWORD,
+                        MAKEUP_WEEK_KEYWORD
+                ).stream()
+                .map(Schedule::getStartDate)
+                .filter(Objects::nonNull)
+                .anyMatch(makeupStart -> !today.isBefore(makeupStart));
     }
 
     private Optional<Semester> findInSession(List<Semester> semesters, LocalDate today) {
