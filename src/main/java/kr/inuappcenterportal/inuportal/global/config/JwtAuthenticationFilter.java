@@ -7,6 +7,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
 import kr.inuappcenterportal.inuportal.global.exception.ex.MyErrorCode;
 import kr.inuappcenterportal.inuportal.global.exception.ex.MyException;
+import kr.inuappcenterportal.inuportal.global.metric.DbQueryPhase;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -38,7 +39,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
             // 토큰 파싱 + 서명/만료 검증 → 통과하면 회원 조회 후 인증 정보 등록
             if (token != null && tokenProvider.validateToken(token)) {
-                Authentication authentication = tokenProvider.getAuthentication(token);
+                // 회원 조회 쿼리는 URL 패턴이 정해지기 전이라, DB 쿼리 메트릭에서 http_path=auth로 따로 묶는다.
+                Authentication authentication = DbQueryPhase.runAsAuth(() -> tokenProvider.getAuthentication(token));
                 if (authentication.getPrincipal() instanceof Member member && member.isFreshmanExpired(LocalDateTime.now())) {
                     SecurityContextHolder.clearContext();
                     request.setAttribute(AUTH_ERROR_ATTRIBUTE, MyErrorCode.FRESHMAN_EXPIRED);
