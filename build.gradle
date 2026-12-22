@@ -80,6 +80,8 @@ dependencies {
     // excel parser
     implementation 'org.apache.poi:poi-ooxml:5.2.5'
 
+    implementation 'com.github.gavlyukovskiy:datasource-proxy-spring-boot-starter:1.9.1'
+
 //    implementation 'io.github.bonigarcia:webdrivermanager:5.6.3'
 }
 
