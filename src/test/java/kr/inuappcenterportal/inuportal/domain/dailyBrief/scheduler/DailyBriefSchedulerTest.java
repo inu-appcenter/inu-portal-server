@@ -80,6 +80,21 @@ class DailyBriefSchedulerTest {
     }
 
     @Test
+    void timetableAlerts_notSentOutsideSemesterPeriod() {
+        // 방학 등 학기 기간 밖이면 지난 학기 시간표가 있어도 수업 알림을 보내지 않는다.
+        when(semesterService.findSemesterInSession()).thenReturn(Optional.empty());
+
+        dailyBriefScheduler.sendPreClassAlerts();
+        dailyBriefScheduler.sendDailyClassBriefing();
+
+        verify(semesterService, never()).resolveCurrentSemester();
+        verify(dailyBriefSettingRepository, never()).findAllTimetablePreAlertEnabled();
+        verify(dailyBriefSettingRepository, never()).findAllTimetableDailyBriefByTime(anyString());
+        verify(fcmService, never()).sendDailyBriefNotification(any(), any(), any(), any(), any());
+        verify(fcmService, never()).sendPreClassNotification(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
     void dailyScheduleBriefing_targetsOnlySchedulesStartingToday() {
         when(scheduleRepository.findAllStartingOn(any(LocalDate.class))).thenReturn(List.of());
 
@@ -161,7 +176,7 @@ class DailyBriefSchedulerTest {
         CourseMeeting m2 = org.mockito.Mockito.mock(CourseMeeting.class);
         when(m2.getCourseOffering()).thenReturn(offering);
 
-        when(semesterService.resolveCurrentSemester()).thenReturn(Optional.of(semester));
+        when(semesterService.findSemesterInSession()).thenReturn(Optional.of(semester));
         when(dailyBriefSettingRepository.findAllTimetableDailyBriefByTime(anyString())).thenReturn(List.of(setting));
         when(timeTableRepository.findByMemberIdAndSemesterIdAndIsPrimaryTrue(1L, 10L)).thenReturn(Optional.of(timeTable));
         when(timeTableItemRepository.findAllByTimeTableId(100L)).thenReturn(List.of(item));
@@ -251,7 +266,7 @@ class DailyBriefSchedulerTest {
 
         CourseMeetingResponseDto meetingDto = new CourseMeetingResponseDto(1L, "공과대학 101호", "1교시", "01", today, classStartTime, classEndTime);
 
-        when(semesterService.resolveCurrentSemester()).thenReturn(Optional.of(semester));
+        when(semesterService.findSemesterInSession()).thenReturn(Optional.of(semester));
         when(dailyBriefSettingRepository.findAllTimetablePreAlertEnabled()).thenReturn(List.of(setting));
         when(timeTableRepository.findByMemberIdAndSemesterIdAndIsPrimaryTrue(1L, 10L)).thenReturn(Optional.of(timeTable));
         when(timeTableItemRepository.findAllByTimeTableId(100L)).thenReturn(List.of(item));
