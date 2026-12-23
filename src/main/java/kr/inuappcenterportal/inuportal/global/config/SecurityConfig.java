@@ -56,8 +56,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/posts/**", "/api/posts", "/api/cafeterias", "/api/weathers", "/api/buses/**", "/api/buses", "/api/councilNotices", "/api/councilNotices/**", "/api/petitions", "/api/petitions/**", "/api/reservations/quantity/**", "/api/directory", "/api/directory/**", "/api/categories/**", "/api/images/**", "/api/books/**", "/api/items/**", "/api/lost/**", "/api/clubs", "/api/clubs/**", "/api/feature-flags", "/api/semesters", "/api/search/unified", "/api/departments", "/api/course-offerings", "/api/course-offerings/**", "/api/syllabus", "/api/syllabus/**", "/api/campus-map/places", "/api/campus-map/places/**").permitAll()
 
 
-                        // 인증 없이 접근 가능한 POST 설정
-                        .requestMatchers(HttpMethod.POST, "/api/members/login", "/api/members/refresh", "/api/members/freshman-login", "/api/tokens", "/api/logs/**", "/api/agent/chat", "/api/agent/chat/stream", "/mcp", "/mcp/**", "/api/mcp", "/api/mcp/**").permitAll()
+                        // 인증 없이 접근 가능한 POST 설정 (내부 푸시 API는 컨트롤러에서 X-Internal-Secret으로 직접 검증)
+                        .requestMatchers(HttpMethod.POST, "/api/members/login", "/api/members/refresh", "/api/members/freshman-login", "/api/tokens", "/api/logs/**", "/api/agent/chat", "/api/agent/chat/stream", "/internal/push/agent", "/mcp", "/mcp/**", "/api/mcp", "/api/mcp/**").permitAll()
 
 
                         // ADMIN 권한 전용 설정
