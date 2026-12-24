@@ -5,7 +5,7 @@ import kr.inuappcenterportal.inuportal.domain.bus.dto.BusArrivalItemDto;
 import kr.inuappcenterportal.inuportal.domain.bus.dto.BusHistoryResponseDto;
 import kr.inuappcenterportal.inuportal.domain.bus.dto.BusRouteSectionResponseDto;
 import kr.inuappcenterportal.inuportal.domain.bus.dto.BusStopAliasDto;
-import kr.inuappcenterportal.inuportal.domain.bus.service.BusService;
+import kr.inuappcenterportal.inuportal.domain.bus.service.BusQueryService;
 import kr.inuappcenterportal.inuportal.global.exception.ex.MyErrorCode;
 import kr.inuappcenterportal.inuportal.global.exception.ex.MyException;
 import org.junit.jupiter.api.DisplayName;
@@ -27,7 +27,7 @@ import static org.mockito.BDDMockito.given;
 class BusAgentToolTest {
 
     @Mock
-    private BusService busService;
+    private BusQueryService busService;
 
     @InjectMocks
     private BusAgentTool busAgentTool;

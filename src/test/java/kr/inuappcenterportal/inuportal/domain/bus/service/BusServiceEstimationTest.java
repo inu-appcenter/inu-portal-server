@@ -30,8 +30,6 @@ import static org.mockito.BDDMockito.given;
 class BusServiceEstimationTest {
 
     @Mock
-    private BusApiService busApiService;
-    @Mock
     private BusArrivalHistoryRepository busArrivalHistoryRepository;
     @Mock
     private BusRouteSectionRepository busRouteSectionRepository;
@@ -44,7 +42,7 @@ class BusServiceEstimationTest {
     private Clock clock = Clock.fixed(Instant.parse("2026-11-10T05:00:00Z"), ZoneId.of("Asia/Seoul"));
 
     @InjectMocks
-    private BusService busService;
+    private BusEstimationService busEstimationService;
 
     @Test
     @DisplayName("과거 4주 실측 이력이 존재할 때 과거 기록 기반 예측치가 성공적으로 산출된다")
@@ -73,7 +71,7 @@ class BusServiceEstimationTest {
                 });
 
         // when
-        List<BusArrivalItemDto> result = busService.augmentWithEstimatedArrivals(bstopId, List.of());
+        List<BusArrivalItemDto> result = busEstimationService.augmentWithEstimatedArrivals(bstopId, List.of());
 
         // then
         assertThat(result).hasSize(1);

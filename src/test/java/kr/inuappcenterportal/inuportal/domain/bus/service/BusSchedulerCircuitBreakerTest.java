@@ -1,6 +1,7 @@
 package kr.inuappcenterportal.inuportal.domain.bus.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import kr.inuappcenterportal.inuportal.domain.bus.dto.BusArrivalCacheSnapshot;
 import kr.inuappcenterportal.inuportal.domain.bus.dto.BusArrivalItemDto;
 import kr.inuappcenterportal.inuportal.domain.bus.entity.BusTargetStop;
 import kr.inuappcenterportal.inuportal.domain.bus.repository.BusArrivalHistoryRepository;
@@ -14,6 +15,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -24,9 +26,11 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -48,7 +52,9 @@ class BusSchedulerCircuitBreakerTest {
     @Mock
     private RedisService redisService;
     @Mock
-    private BusService busService;
+    private BusQueryService busQueryService;
+    @Mock
+    private BusEstimationService busEstimationService;
     @Mock
     private BusHistoryPersistenceService busHistoryPersistenceService;
 
@@ -73,7 +79,7 @@ class BusSchedulerCircuitBreakerTest {
     @Test
     @DisplayName("연속 2회 실패 시 서킷이 OPEN되고 나머지 정류장 호출 및 추정치 보강/캐시 덮어쓰기를 중단한다")
     void opensCircuitAfterTwoConsecutiveFailuresAndSkipsRemainingStops() {
-        given(busService.isBusServiceEnabled()).willReturn(true);
+        given(busQueryService.isBusServiceEnabled()).willReturn(true);
         given(busTargetStopRepository.findByIsActiveTrue()).willReturn(sampleStops());
         given(busRouteSectionRepository.findAll()).willReturn(List.of());
         given(busApiService.fetchBusArrivals(anyString(), anyMap())).willReturn(null);
@@ -84,22 +90,22 @@ class BusSchedulerCircuitBreakerTest {
         verify(busApiService, times(1)).fetchBusArrivals(eq("S1"), anyMap());
         verify(busApiService, times(1)).fetchBusArrivals(eq("S2"), anyMap());
         verify(busApiService, never()).fetchBusArrivals(eq("S3"), anyMap());
-        verify(busService, never()).augmentWithEstimatedArrivals(anyString(), anyList());
-        verify(redisService, never()).storeValueWithExpire(anyString(), anyString(), org.mockito.ArgumentMatchers.anyLong(), any(TimeUnit.class));
+        verify(busEstimationService, never()).augmentWithEstimatedArrivals(anyString(), anyList());
+        verify(redisService, never()).storeValueWithExpire(anyString(), anyString(), anyLong(), any(TimeUnit.class));
         verify(busHistoryPersistenceService, never()).saveArrivingHistories(any(), anyList());
     }
 
     @Test
-    @DisplayName("서킷 OPEN 상태에서 프로브가 실패하면 대표 정류장 1개만 호출하고 종료한다")
-    void openCircuitProbesOnlyFirstStopOnFailure() {
+    @DisplayName("서킷 OPEN 상태에서 프로브가 실패하거나 예외가 나면 대표 정류장 1개만 호출하고 OPEN을 유지한다")
+    void openCircuitProbesOnlyFirstStopOnFailureOrException() {
         circuitBreaker.recordFailure();
         circuitBreaker.recordFailure();
         assertThat(circuitBreaker.isOpen()).isTrue();
 
-        given(busService.isBusServiceEnabled()).willReturn(true);
+        given(busQueryService.isBusServiceEnabled()).willReturn(true);
         given(busTargetStopRepository.findByIsActiveTrue()).willReturn(sampleStops());
         given(busRouteSectionRepository.findAll()).willReturn(List.of());
-        given(busApiService.fetchBusArrivals(eq("S1"), anyMap())).willReturn(null);
+        given(busApiService.fetchBusArrivals(eq("S1"), anyMap())).willThrow(new RuntimeException("probe boom"));
 
         busScheduler.pollTargetStopsArrivalData();
 
@@ -118,11 +124,11 @@ class BusSchedulerCircuitBreakerTest {
 
         BusArrivalItemDto item = BusArrivalItemDto.builder().bstopId("S1").routeId("R1").routeNo("8").build();
 
-        given(busService.isBusServiceEnabled()).willReturn(true);
+        given(busQueryService.isBusServiceEnabled()).willReturn(true);
         given(busTargetStopRepository.findByIsActiveTrue()).willReturn(sampleStops());
         given(busRouteSectionRepository.findAll()).willReturn(List.of());
         given(busApiService.fetchBusArrivals(anyString(), anyMap())).willReturn(List.of(item));
-        given(busService.augmentWithEstimatedArrivals(anyString(), anyList())).willAnswer(inv -> inv.getArgument(1));
+        given(busEstimationService.augmentWithEstimatedArrivals(anyString(), anyList())).willAnswer(inv -> inv.getArgument(1));
 
         busScheduler.pollTargetStopsArrivalData();
 
@@ -131,7 +137,7 @@ class BusSchedulerCircuitBreakerTest {
         verify(busApiService, times(1)).fetchBusArrivals(eq("S2"), anyMap());
         verify(busApiService, times(1)).fetchBusArrivals(eq("S3"), anyMap());
         verify(redisService, times(3)).storeValueWithExpire(
-                org.mockito.ArgumentMatchers.startsWith(BusService.REALTIME_SNAPSHOT_KEY_PREFIX),
+                startsWith(BusArrivalCacheSnapshot.KEY_PREFIX),
                 anyString(),
                 eq(300L),
                 eq(TimeUnit.SECONDS)
@@ -144,13 +150,13 @@ class BusSchedulerCircuitBreakerTest {
     void resetsFailureCounterAfterSingleFailureFollowedBySuccess() {
         BusArrivalItemDto item = BusArrivalItemDto.builder().bstopId("S2").routeId("R1").routeNo("8").build();
 
-        given(busService.isBusServiceEnabled()).willReturn(true);
+        given(busQueryService.isBusServiceEnabled()).willReturn(true);
         given(busTargetStopRepository.findByIsActiveTrue()).willReturn(sampleStops());
         given(busRouteSectionRepository.findAll()).willReturn(List.of());
         given(busApiService.fetchBusArrivals(eq("S1"), anyMap())).willReturn(null);
         given(busApiService.fetchBusArrivals(eq("S2"), anyMap())).willReturn(List.of(item));
         given(busApiService.fetchBusArrivals(eq("S3"), anyMap())).willReturn(List.of(item));
-        given(busService.augmentWithEstimatedArrivals(anyString(), anyList())).willAnswer(inv -> inv.getArgument(1));
+        given(busEstimationService.augmentWithEstimatedArrivals(anyString(), anyList())).willAnswer(inv -> inv.getArgument(1));
 
         busScheduler.pollTargetStopsArrivalData();
 
@@ -162,7 +168,7 @@ class BusSchedulerCircuitBreakerTest {
     @Test
     @DisplayName("API 호출 중 예기치 않은 예외가 발생해도 서킷 실패로 집계된다")
     void countsUnexpectedApiExceptionAsCircuitFailure() {
-        given(busService.isBusServiceEnabled()).willReturn(true);
+        given(busQueryService.isBusServiceEnabled()).willReturn(true);
         given(busTargetStopRepository.findByIsActiveTrue()).willReturn(sampleStops());
         given(busRouteSectionRepository.findAll()).willReturn(List.of());
         given(busApiService.fetchBusArrivals(eq("S1"), anyMap())).willThrow(new RuntimeException("boom"));
@@ -177,13 +183,13 @@ class BusSchedulerCircuitBreakerTest {
     @Test
     @DisplayName("심야 시간대(01:00~04:59) 또는 서비스 OFF 시 수집을 수행하지 않는다")
     void skipsPollingDuringNightOrWhenDisabled() {
-        given(busService.isBusServiceEnabled()).willReturn(false);
+        given(busQueryService.isBusServiceEnabled()).willReturn(false);
         busScheduler.pollTargetStopsArrivalData();
         verify(busApiService, never()).fetchBusArrivals(anyString(), anyMap());
 
         Clock nightClock = Clock.fixed(Instant.parse("2026-11-09T18:00:00Z"), ZoneId.of("Asia/Seoul"));
-        org.springframework.test.util.ReflectionTestUtils.setField(busScheduler, "clock", nightClock);
-        given(busService.isBusServiceEnabled()).willReturn(true);
+        ReflectionTestUtils.setField(busScheduler, "clock", nightClock);
+        given(busQueryService.isBusServiceEnabled()).willReturn(true);
         busScheduler.pollTargetStopsArrivalData();
         verify(busApiService, never()).fetchBusArrivals(anyString(), anyMap());
     }

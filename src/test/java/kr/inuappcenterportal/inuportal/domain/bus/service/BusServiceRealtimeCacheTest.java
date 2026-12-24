@@ -21,6 +21,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -43,8 +44,6 @@ class BusServiceRealtimeCacheTest {
     private static final Instant NIGHT_INSTANT = Instant.parse("2026-11-09T18:00:00Z");
 
     @Mock
-    private BusApiService busApiService;
-    @Mock
     private BusArrivalHistoryRepository busArrivalHistoryRepository;
     @Mock
     private BusRouteSectionRepository busRouteSectionRepository;
@@ -64,10 +63,10 @@ class BusServiceRealtimeCacheTest {
     private Clock clock = Clock.fixed(DAY_INSTANT, ZoneId.of("Asia/Seoul"));
 
     @InjectMocks
-    private BusService busService;
+    private BusQueryService busQueryService;
 
     @Test
-    @DisplayName("60초 이내 정상 스냅샷은 외부 API 호출 없이 즉시 반환된다")
+    @DisplayName("60초 이내 정상 스냅샷은 즉시 반환된다")
     void returnsFreshSnapshotWithoutExternalApiCall() throws Exception {
         String bstopId = "164000395";
         BusArrivalItemDto item = BusArrivalItemDto.builder()
@@ -77,96 +76,98 @@ class BusServiceRealtimeCacheTest {
                 .arrivalEstimateTime("180")
                 .build();
         BusArrivalCacheSnapshot snapshot = BusArrivalCacheSnapshot.builder()
-                .updatedAt(DAY_INSTANT.toEpochMilli() - 60_000L) // 정확히 60초
+                .updatedAt(DAY_INSTANT.toEpochMilli() - 60_000L)
                 .items(List.of(item))
                 .build();
 
         String snapshotJson = objectMapper.writeValueAsString(snapshot);
-        given(busServiceConfigRepository.findByConfigKey("BUS_SERVICE_STATUS")).willReturn(Optional.empty());
-        given(redisService.getValue(BusService.REALTIME_SNAPSHOT_KEY_PREFIX + bstopId))
+        given(busServiceConfigRepository.findByConfigKey(BusQueryService.SERVICE_STATUS_CONFIG_KEY))
+                .willReturn(Optional.empty());
+        given(redisService.getValue(BusArrivalCacheSnapshot.KEY_PREFIX + bstopId))
                 .willReturn(snapshotJson);
 
-        List<BusArrivalItemDto> result = busService.getRealtimeArrivals(bstopId);
+        List<BusArrivalItemDto> result = busQueryService.getRealtimeArrivals(bstopId);
 
         assertThat(result).hasSize(1);
         assertThat(result.get(0).getRouteNo()).isEqualTo("8");
-        verifyNoInteractions(busApiService);
     }
 
     @Test
-    @DisplayName("60초 초과 스냅샷은 503(BUS_ARRIVAL_UNAVAILABLE) 예외를 던지고 외부 API를 호출하지 않는다")
+    @DisplayName("60초 초과 스냅샷은 503(BUS_ARRIVAL_UNAVAILABLE) 예외를 던진다")
     void throws503WhenSnapshotIsStale() throws Exception {
         String bstopId = "164000395";
         BusArrivalCacheSnapshot snapshot = BusArrivalCacheSnapshot.builder()
-                .updatedAt(DAY_INSTANT.toEpochMilli() - 61_000L) // 61초 경과
+                .updatedAt(DAY_INSTANT.toEpochMilli() - 61_000L)
                 .items(List.of())
                 .build();
 
         String snapshotJson = objectMapper.writeValueAsString(snapshot);
-        given(busServiceConfigRepository.findByConfigKey("BUS_SERVICE_STATUS")).willReturn(Optional.empty());
-        given(redisService.getValue(BusService.REALTIME_SNAPSHOT_KEY_PREFIX + bstopId))
+        given(busServiceConfigRepository.findByConfigKey(BusQueryService.SERVICE_STATUS_CONFIG_KEY))
+                .willReturn(Optional.empty());
+        given(redisService.getValue(BusArrivalCacheSnapshot.KEY_PREFIX + bstopId))
                 .willReturn(snapshotJson);
 
-        assertThatThrownBy(() -> busService.getRealtimeArrivals(bstopId))
+        assertThatThrownBy(() -> busQueryService.getRealtimeArrivals(bstopId))
                 .isInstanceOf(MyException.class)
                 .extracting("errorCode")
                 .isEqualTo(MyErrorCode.BUS_ARRIVAL_UNAVAILABLE);
-        verifyNoInteractions(busApiService);
     }
 
     @Test
-    @DisplayName("캐시 미스 시 503 예외를 던지고 외부 API를 호출하지 않는다")
+    @DisplayName("캐시 미스 시 503 예외를 던진다")
     void throws503WhenCacheMiss() {
-        given(busServiceConfigRepository.findByConfigKey("BUS_SERVICE_STATUS")).willReturn(Optional.empty());
+        given(busServiceConfigRepository.findByConfigKey(BusQueryService.SERVICE_STATUS_CONFIG_KEY))
+                .willReturn(Optional.empty());
         given(redisService.getValue(anyString())).willReturn(null);
 
-        assertThatThrownBy(() -> busService.getRealtimeArrivals("164000395"))
+        assertThatThrownBy(() -> busQueryService.getRealtimeArrivals("164000395"))
                 .isInstanceOf(MyException.class)
                 .extracting("errorCode")
                 .isEqualTo(MyErrorCode.BUS_ARRIVAL_UNAVAILABLE);
-        verifyNoInteractions(busApiService);
     }
 
     @Test
-    @DisplayName("Redis 예외 발생 시 503 예외를 던지고 외부 API를 호출하지 않는다")
+    @DisplayName("Redis 예외 발생 시 503 예외를 던진다")
     void throws503WhenRedisFails() {
-        given(busServiceConfigRepository.findByConfigKey("BUS_SERVICE_STATUS")).willReturn(Optional.empty());
+        given(busServiceConfigRepository.findByConfigKey(BusQueryService.SERVICE_STATUS_CONFIG_KEY))
+                .willReturn(Optional.empty());
         given(redisService.getValue(anyString())).willThrow(new RuntimeException("Redis connection failed"));
 
-        assertThatThrownBy(() -> busService.getRealtimeArrivals("164000395"))
+        assertThatThrownBy(() -> busQueryService.getRealtimeArrivals("164000395"))
                 .isInstanceOf(MyException.class)
                 .extracting("errorCode")
                 .isEqualTo(MyErrorCode.BUS_ARRIVAL_UNAVAILABLE);
-        verifyNoInteractions(busApiService);
     }
 
     @Test
     @DisplayName("버스 서비스 OFF 설정 시 503 예외를 던진다")
     void throws503WhenServiceDisabled() {
         BusServiceConfig offConfig = BusServiceConfig.builder()
-                .configKey("BUS_SERVICE_STATUS")
+                .configKey(BusQueryService.SERVICE_STATUS_CONFIG_KEY)
                 .configValue("false")
                 .build();
-        given(busServiceConfigRepository.findByConfigKey("BUS_SERVICE_STATUS")).willReturn(Optional.of(offConfig));
+        given(busServiceConfigRepository.findByConfigKey(BusQueryService.SERVICE_STATUS_CONFIG_KEY))
+                .willReturn(Optional.of(offConfig));
 
-        assertThatThrownBy(() -> busService.getRealtimeArrivals("164000395"))
+        assertThatThrownBy(() -> busQueryService.getRealtimeArrivals("164000395"))
                 .isInstanceOf(MyException.class)
                 .extracting("errorCode")
                 .isEqualTo(MyErrorCode.BUS_ARRIVAL_UNAVAILABLE);
-        verifyNoInteractions(busApiService, redisService);
+        verifyNoInteractions(redisService);
     }
 
     @Test
     @DisplayName("심야 시간대(01:00~04:59)에는 장애가 아니므로 빈 목록(200 OK)을 반환한다")
     void returnsEmptyListDuringNightHours() {
         Clock nightClock = Clock.fixed(NIGHT_INSTANT, ZoneId.of("Asia/Seoul"));
-        org.springframework.test.util.ReflectionTestUtils.setField(busService, "clock", nightClock);
-        given(busServiceConfigRepository.findByConfigKey("BUS_SERVICE_STATUS")).willReturn(Optional.empty());
+        ReflectionTestUtils.setField(busQueryService, "clock", nightClock);
+        given(busServiceConfigRepository.findByConfigKey(BusQueryService.SERVICE_STATUS_CONFIG_KEY))
+                .willReturn(Optional.empty());
 
-        List<BusArrivalItemDto> result = busService.getRealtimeArrivals("164000395");
+        List<BusArrivalItemDto> result = busQueryService.getRealtimeArrivals("164000395");
 
         assertThat(result).isEmpty();
-        verifyNoInteractions(busApiService, redisService);
+        verifyNoInteractions(redisService);
     }
 
     @Test
@@ -183,22 +184,22 @@ class BusServiceRealtimeCacheTest {
 
         String freshJson = objectMapper.writeValueAsString(fresh);
         String staleJson = objectMapper.writeValueAsString(stale);
-        given(busServiceConfigRepository.findByConfigKey("BUS_SERVICE_STATUS")).willReturn(Optional.empty());
-        given(redisService.getValue(BusService.REALTIME_SNAPSHOT_KEY_PREFIX + "164000395"))
+        given(busServiceConfigRepository.findByConfigKey(BusQueryService.SERVICE_STATUS_CONFIG_KEY))
+                .willReturn(Optional.empty());
+        given(redisService.getValue(BusArrivalCacheSnapshot.KEY_PREFIX + "164000395"))
                 .willReturn(freshJson);
-        given(redisService.getValue(BusService.REALTIME_SNAPSHOT_KEY_PREFIX + "164000396"))
+        given(redisService.getValue(BusArrivalCacheSnapshot.KEY_PREFIX + "164000396"))
                 .willReturn(staleJson);
 
-        assertThatThrownBy(() -> busService.getRealtimeArrivals("164000395, 164000396"))
+        assertThatThrownBy(() -> busQueryService.getRealtimeArrivals("164000395, 164000396"))
                 .isInstanceOf(MyException.class)
                 .extracting("errorCode")
                 .isEqualTo(MyErrorCode.BUS_ARRIVAL_UNAVAILABLE);
-        verifyNoInteractions(busApiService);
     }
 
     @Test
-    @DisplayName("getRouteSections 호출 시 busNotice가 비어 있어도 외부 API나 이력 DB를 호출하지 않는다")
-    void getRouteSectionsDoesNotCallExternalApiOrHistory() {
+    @DisplayName("getRouteSections 호출 시 busNotice가 비어 있어도 이력 DB를 조회하지 않는다")
+    void getRouteSectionsDoesNotQueryHistoryDb() {
         BusRouteSection section = BusRouteSection.builder()
                 .routeId("165000012")
                 .routeNo("8")
@@ -213,35 +214,36 @@ class BusServiceRealtimeCacheTest {
         given(busStopAliasRepository.findByBstopId("164000395")).willReturn(Optional.empty());
         given(busTargetStopRepository.findByBstopId("164000395")).willReturn(Optional.empty());
 
-        List<BusRouteSectionResponseDto> result = busService.getRouteSections("go-school");
+        List<BusRouteSectionResponseDto> result = busQueryService.getRouteSections("go-school");
 
         assertThat(result).hasSize(1);
         assertThat(result.get(0).getBusNotice()).isNull();
-        verifyNoInteractions(busApiService, busArrivalHistoryRepository);
+        verifyNoInteractions(busArrivalHistoryRepository);
     }
 
     @Test
     @DisplayName("손상된 JSON 스냅샷 역직렬화 실패 시 503 예외를 던진다")
     void throws503WhenSnapshotJsonIsCorrupted() {
-        given(busServiceConfigRepository.findByConfigKey("BUS_SERVICE_STATUS")).willReturn(Optional.empty());
-        given(redisService.getValue(BusService.REALTIME_SNAPSHOT_KEY_PREFIX + "164000395"))
+        given(busServiceConfigRepository.findByConfigKey(BusQueryService.SERVICE_STATUS_CONFIG_KEY))
+                .willReturn(Optional.empty());
+        given(redisService.getValue(BusArrivalCacheSnapshot.KEY_PREFIX + "164000395"))
                 .willReturn("{invalid-json");
 
-        assertThatThrownBy(() -> busService.getRealtimeArrivals("164000395"))
+        assertThatThrownBy(() -> busQueryService.getRealtimeArrivals("164000395"))
                 .isInstanceOf(MyException.class)
                 .extracting("errorCode")
                 .isEqualTo(MyErrorCode.BUS_ARRIVAL_UNAVAILABLE);
-        verifyNoInteractions(busApiService);
     }
 
     @Test
-    @DisplayName("공백 캐시 문자열 또는 updatedAt==0 스냅샷은 503 예외를 던진다")
+    @DisplayName("공백 캐시 문자열 또는 updatedAt<=0 스냅샷은 503 예외를 던진다")
     void throws503WhenSnapshotBlankOrZeroUpdatedAt() throws Exception {
-        given(busServiceConfigRepository.findByConfigKey("BUS_SERVICE_STATUS")).willReturn(Optional.empty());
-        given(redisService.getValue(BusService.REALTIME_SNAPSHOT_KEY_PREFIX + "164000395"))
+        given(busServiceConfigRepository.findByConfigKey(BusQueryService.SERVICE_STATUS_CONFIG_KEY))
+                .willReturn(Optional.empty());
+        given(redisService.getValue(BusArrivalCacheSnapshot.KEY_PREFIX + "164000395"))
                 .willReturn("   ");
 
-        assertThatThrownBy(() -> busService.getRealtimeArrivals("164000395"))
+        assertThatThrownBy(() -> busQueryService.getRealtimeArrivals("164000395"))
                 .isInstanceOf(MyException.class)
                 .extracting("errorCode")
                 .isEqualTo(MyErrorCode.BUS_ARRIVAL_UNAVAILABLE);
@@ -249,13 +251,12 @@ class BusServiceRealtimeCacheTest {
         String zeroJson = objectMapper.writeValueAsString(
                 BusArrivalCacheSnapshot.builder().updatedAt(0L).items(List.of()).build()
         );
-        given(redisService.getValue(BusService.REALTIME_SNAPSHOT_KEY_PREFIX + "164000395"))
+        given(redisService.getValue(BusArrivalCacheSnapshot.KEY_PREFIX + "164000395"))
                 .willReturn(zeroJson);
 
-        assertThatThrownBy(() -> busService.getRealtimeArrivals("164000395"))
+        assertThatThrownBy(() -> busQueryService.getRealtimeArrivals("164000395"))
                 .isInstanceOf(MyException.class)
                 .extracting("errorCode")
                 .isEqualTo(MyErrorCode.BUS_ARRIVAL_UNAVAILABLE);
-        verifyNoInteractions(busApiService);
     }
 }
