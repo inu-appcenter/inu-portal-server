@@ -128,6 +128,8 @@ jobs:
             export PROJECT_NAME=${{ secrets.PROJECT_NAME }}
             export MOUNT_PATH=${{ secrets.MOUNT_PATH }}
             export KIBANA_URL=${{ secrets.KIBANA_URL }}
+            export BUS_API_BASE_URL="${{ secrets.BUS_API_BASE_URL }}"
+            export BUS_API_PROXY_SECRET="${{ secrets.BUS_API_PROXY_SECRET }}"
 
             rm -f ${{ secrets.MOUNT_PATH }}/instagram-2gisik-scrapping/chrome-profile/SingletonLock || true
             chmod -R 777 ${{ secrets.MOUNT_PATH }}/instagram-2gisik-scrapping/chrome-profile || true
