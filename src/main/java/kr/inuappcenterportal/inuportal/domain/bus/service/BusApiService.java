@@ -2,8 +2,8 @@ package kr.inuappcenterportal.inuportal.domain.bus.service;
 
 import kr.inuappcenterportal.inuportal.domain.bus.dto.BusArrivalItemDto;
 import kr.inuappcenterportal.inuportal.domain.bus.dto.BusRouteStopDto;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -22,11 +22,14 @@ import java.util.ArrayList;
 import java.util.List;
 
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class BusApiService {
 
     private final WebClient webClient;
+
+    public BusApiService(@Qualifier("busWebClient") WebClient webClient) {
+        this.webClient = webClient;
+    }
 
     @Value("${weatherKey:${busApiKey:}}")
     private String busApiKey;
@@ -35,12 +38,6 @@ public class BusApiService {
 
 
     private static final java.util.Map<String, String> ALLOC_GAP_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
-
-    private static final com.github.benmanes.caffeine.cache.Cache<String, List<BusArrivalItemDto>> ARRIVAL_CACHE = 
-            com.github.benmanes.caffeine.cache.Caffeine.newBuilder()
-                    .expireAfterWrite(20, java.util.concurrent.TimeUnit.SECONDS)
-                    .maximumSize(1000)
-                    .build();
 
 
     // API 키 만료 시 false로 변경하여 공공데이터포털 연동 일시 중단 가능
@@ -115,13 +112,16 @@ public class BusApiService {
 
 
     public List<BusArrivalItemDto> fetchBusArrivals(String bstopId) {
-        if (!IS_API_ENABLED || busApiKey == null || busApiKey.isBlank() || bstopId == null || bstopId.isBlank()) {
+        return fetchBusArrivals(bstopId, java.util.Map.of());
+    }
+
+    public List<BusArrivalItemDto> fetchBusArrivals(String bstopId, java.util.Map<String, String> routeNoMap) {
+        if (bstopId == null || bstopId.isBlank()) {
             return List.of();
         }
-
-        List<BusArrivalItemDto> cached = ARRIVAL_CACHE.getIfPresent(bstopId);
-        if (cached != null) {
-            return cached;
+        if (!IS_API_ENABLED || busApiKey == null || busApiKey.isBlank()) {
+            log.warn("버스 공공데이터 API 비활성화 또는 API 키 누락 - bstopId: {}", bstopId);
+            return null;
         }
 
         try {
@@ -139,13 +139,15 @@ public class BusApiService {
                 return null;
             }
 
-            List<BusArrivalItemDto> result = parseArrivalXml(xmlResponse).stream()
+            List<BusArrivalItemDto> parsed = parseArrivalXml(xmlResponse, routeNoMap != null ? routeNoMap : java.util.Map.of());
+            if (parsed == null) {
+                log.warn("공공데이터 버스 도착정보 API 에러 XML 수신 - bstopId: {}", bstopId);
+                return null;
+            }
+
+            return parsed.stream()
                     .filter(item -> trimmedStopId.equals(item.getBstopId()))
                     .toList();
-            if (!result.isEmpty()) {
-                ARRIVAL_CACHE.put(bstopId, result);
-            }
-            return result;
         } catch (Exception e) {
             log.error("버스 도착 정보 API 호출 실패 (bstopId: {})", bstopId, e);
             return null;
@@ -153,39 +155,28 @@ public class BusApiService {
     }
 
     private String executeGetXml(String url) {
-        int maxRetries = 3;
-        for (int attempt = 1; attempt <= maxRetries; attempt++) {
-            try {
-                String response = webClient.get()
-                        .uri(URI.create(url))
-                        .retrieve()
-                        .bodyToMono(String.class)
-                        .block();
+        try {
+            String response = webClient.get()
+                    .uri(URI.create(url))
+                    .retrieve()
+                    .bodyToMono(String.class)
+                    .block();
 
-                if (response != null && !response.isBlank()) {
-                    return response;
-                }
-            } catch (org.springframework.web.reactive.function.client.WebClientResponseException e) {
-                if (e.getStatusCode().value() == 429) {
-                    log.warn("공공데이터 API 429 Rate Limit 감지. {}ms 대기 후 재시도합니다 (시도: {}/{})", attempt * 1000, attempt, maxRetries);
-                    if (attempt < maxRetries) {
-                        try {
-                            Thread.sleep(attempt * 1000L);
-                        } catch (InterruptedException ignored) {
-                            Thread.currentThread().interrupt();
-                        }
-                        continue;
-                    }
-                    return null;
-                }
-                log.warn("API 요청 HTTP 오류 (status: {}, url: {})", e.getStatusCode(), url);
-                return null;
-            } catch (Exception e) {
-                log.warn("API 요청 중 오류 발생 (url: {}): {}", url, e.getMessage());
+            if (response != null && !response.isBlank()) {
+                return response;
+            }
+            return null;
+        } catch (org.springframework.web.reactive.function.client.WebClientResponseException e) {
+            if (e.getStatusCode().value() == 429) {
+                log.warn("공공데이터 API 429 Rate Limit 감지. 즉시 실패 반환합니다 (url: {})", url);
                 return null;
             }
+            log.warn("API 요청 HTTP 오류 (status: {}, url: {})", e.getStatusCode(), url);
+            return null;
+        } catch (Exception e) {
+            log.warn("API 요청 중 오류 발생 (url: {}): {}", url, e.getMessage());
+            return null;
         }
-        return null;
     }
 
     public List<kr.inuappcenterportal.inuportal.domain.bus.dto.BusRouteInfoItemDto> fetchRoutesViaStation(String bstopId) {
@@ -367,12 +358,16 @@ public class BusApiService {
         return "";
     }
 
-    private List<BusArrivalItemDto> parseArrivalXml(String xmlData) throws Exception {
+    List<BusArrivalItemDto> parseArrivalXml(String xmlData, java.util.Map<String, String> routeNoMap) throws Exception {
         long observedAt = System.currentTimeMillis();
         List<BusArrivalItemDto> result = new ArrayList<>();
         DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
         DocumentBuilder builder = factory.newDocumentBuilder();
         Document doc = builder.parse(new InputSource(new StringReader(xmlData)));
+
+        if (isErrorResponseXml(doc)) {
+            return null;
+        }
 
         NodeList items = doc.getElementsByTagName("itemList");
         for (int i = 0; i < items.getLength(); i++) {
@@ -380,11 +375,9 @@ public class BusApiService {
 
             String routeId = getTagValue("ROUTEID", item);
             String routeNo = getTagValue("ROUTENO", item);
-            if ((routeNo.isBlank() || routeNo.matches("^[0-9]+$")) && !routeId.isBlank()) {
-                String dynamicNo = fetchRouteNoDynamically(routeId);
-                if (!dynamicNo.isBlank()) {
-                    routeNo = dynamicNo;
-                }
+            String mappedRouteNo = routeNoMap.get(routeId);
+            if (mappedRouteNo != null && !mappedRouteNo.isBlank()) {
+                routeNo = mappedRouteNo;
             }
 
             result.add(BusArrivalItemDto.builder()
@@ -527,6 +520,31 @@ public class BusApiService {
         return result;
     }
 
+
+    private boolean isErrorResponseXml(Document doc) {
+        if (doc.getElementsByTagName("cmmMsgHeader").getLength() > 0
+                || doc.getElementsByTagName("returnAuthMsg").getLength() > 0) {
+            return true;
+        }
+
+        NodeList headerCdNodes = doc.getElementsByTagName("headerCd");
+        if (headerCdNodes.getLength() > 0 && headerCdNodes.item(0) != null) {
+            String headerCd = headerCdNodes.item(0).getTextContent().trim();
+            if (!headerCd.isEmpty() && !"0".equals(headerCd) && !"00".equals(headerCd)) {
+                return true;
+            }
+        }
+
+        NodeList resultCodeNodes = doc.getElementsByTagName("resultCode");
+        if (resultCodeNodes.getLength() > 0 && resultCodeNodes.item(0) != null) {
+            String resultCode = resultCodeNodes.item(0).getTextContent().trim();
+            if (!resultCode.isEmpty() && !"0".equals(resultCode) && !"00".equals(resultCode)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private String getTagValue(String tag, Element element) {
         NodeList nodeList = element.getElementsByTagName(tag);

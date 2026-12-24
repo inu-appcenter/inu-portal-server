@@ -6,6 +6,8 @@ import kr.inuappcenterportal.inuportal.domain.bus.dto.BusHistoryResponseDto;
 import kr.inuappcenterportal.inuportal.domain.bus.dto.BusRouteSectionResponseDto;
 import kr.inuappcenterportal.inuportal.domain.bus.dto.BusStopAliasDto;
 import kr.inuappcenterportal.inuportal.domain.bus.service.BusService;
+import kr.inuappcenterportal.inuportal.global.exception.ex.MyErrorCode;
+import kr.inuappcenterportal.inuportal.global.exception.ex.MyException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -113,5 +115,36 @@ class BusAgentToolTest {
 
         assertNotNull(result);
         assertTrue(result.summary().contains("요청하신 '완전이상한정류장' 정류소를 찾지 못해"));
+    }
+
+    @Test
+    @DisplayName("BUS_ARRIVAL_UNAVAILABLE 예외 발생 시 운행 없음이 아닌 연동 오류 안내 문구를 반환한다")
+    void executeReturnsUnavailableNoticeWhenBusServiceThrows503() {
+        BusStopAliasDto alias = BusStopAliasDto.builder()
+                .bstopId("38391")
+                .stopAlias("인천대입구역 2번출구")
+                .build();
+
+        BusRouteSectionResponseDto section = BusRouteSectionResponseDto.builder()
+                .id(1L)
+                .category("go-school")
+                .tabName("인입런")
+                .startBstopId("38391")
+                .startBstopName("인천대입구역")
+                .startBstopAlias("인천대입구역 2번출구")
+                .routeNo("8")
+                .build();
+
+        given(busService.getStopAliases()).willReturn(List.of(alias));
+        given(busService.getRouteSections(null)).willReturn(List.of(section));
+        given(busService.getRealtimeArrivals("38391"))
+                .willThrow(new MyException(MyErrorCode.BUS_ARRIVAL_UNAVAILABLE));
+
+        AgentTool.ToolResult result = busAgentTool.execute(null, Map.of("stopName", "2번 출구 버스"));
+
+        assertNotNull(result);
+        assertNull(result.uiComponent());
+        assertTrue(result.summary().contains("연동에 오류가 있어"));
+        assertFalse(result.summary().contains("도착 예정인 버스"));
     }
 }
