@@ -8,8 +8,11 @@ import kr.inuappcenterportal.inuportal.domain.bus.entity.BusTargetStop;
 import kr.inuappcenterportal.inuportal.domain.bus.repository.BusArrivalHistoryRepository;
 import kr.inuappcenterportal.inuportal.domain.bus.repository.BusRouteSectionRepository;
 import kr.inuappcenterportal.inuportal.domain.bus.repository.BusTargetStopRepository;
+import kr.inuappcenterportal.inuportal.global.exception.ex.MyErrorCode;
+import kr.inuappcenterportal.inuportal.global.exception.ex.MyException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,6 +44,10 @@ public class BusService {
     private final Clock clock;
 
     private static final String SERVICE_STATUS_CONFIG_KEY = "BUS_SERVICE_STATUS";
+    public static final String REALTIME_SNAPSHOT_KEY_PREFIX = "bus_realtime:snapshot:";
+
+    @Value("${bus.cache.max-stale-seconds:60}")
+    private long maxStaleSeconds = 60L;
 
     public boolean isBusServiceEnabled() {
         return busServiceConfigRepository.findByConfigKey(SERVICE_STATUS_CONFIG_KEY)
@@ -253,7 +260,17 @@ public class BusService {
             return new ArrayList<>();
         }
 
-        // 콤마(,)로 여러 정류소 ID가 들어온 경우(예: "164000375, 164000499, ...") 각 정류소별로 분할 조회하여 병합
+        if (!isBusServiceEnabled()) {
+            throw new MyException(MyErrorCode.BUS_ARRIVAL_UNAVAILABLE);
+        }
+
+        // 심야 미수집 시간대(01:00~04:59)는 장애가 아닌 운행 종료이므로 정상 빈 목록 반환
+        int currentHour = LocalTime.now(clock).getHour();
+        if (currentHour >= 1 && currentHour < 5) {
+            return new ArrayList<>();
+        }
+
+        // 콤마(,)로 여러 정류소 ID가 들어온 경우 각 정류소별로 분할 조회 (하나라도 503이면 전체 503 전파)
         if (bstopId.contains(",")) {
             String[] ids = bstopId.split(",");
             List<BusArrivalItemDto> combined = new ArrayList<>();
@@ -268,35 +285,40 @@ public class BusService {
                     .collect(Collectors.toList());
         }
 
-        String redisKey = "bus_realtime:" + bstopId;
-        String cachedJson = redisService.getValue(redisKey);
-
-        if (cachedJson != null && !cachedJson.isBlank()) {
-            try {
-                // Redis에서 캐시된 데이터 파싱 (이미 스케줄러에서 추정치까지 완벽히 보강된 완성본)
-                BusArrivalItemDto[] arr = objectMapper.readValue(cachedJson, BusArrivalItemDto[].class);
-                return new ArrayList<>(Arrays.asList(arr));
-            } catch (Exception e) {
-                log.error("Redis에서 버스 도착 정보 파싱 실패 - bstopId: {}", bstopId, e);
-            }
-        }
-
-        // 캐시가 없으면(스케줄러 미등록 정류장이거나 캐시 만료 시) 직접 API 호출 및 추정치 보강 후 캐싱
-        List<BusArrivalItemDto> rawArrivals = busApiService.fetchBusArrivals(bstopId);
-        if (rawArrivals == null) {
-            log.warn("공공데이터 API 장애/미응답으로 실시간 버스 정보 조회 실패 - bstopId: {}", bstopId);
-            return new ArrayList<>();
-        }
-        List<BusArrivalItemDto> arrivals = new ArrayList<>(rawArrivals);
-        arrivals = augmentWithEstimatedArrivals(bstopId, arrivals);
+        String redisKey = REALTIME_SNAPSHOT_KEY_PREFIX + bstopId.trim();
+        String cachedJson;
         try {
-            String json = objectMapper.writeValueAsString(arrivals);
-            redisService.storeValueWithExpire(redisKey, json, 30, java.util.concurrent.TimeUnit.SECONDS);
-        } catch (Exception ex) {
-            log.error("Redis 캐싱 실패 - bstopId: {}", bstopId, ex);
+            cachedJson = redisService.getValue(redisKey);
+        } catch (Exception e) {
+            log.error("Redis에서 버스 스냅샷 조회 실패 - bstopId: {}", bstopId, e);
+            throw new MyException(MyErrorCode.BUS_ARRIVAL_UNAVAILABLE);
         }
 
-        return arrivals;
+        if (cachedJson == null || cachedJson.isBlank()) {
+            log.warn("버스 도착 정보 스냅샷 캐시 없음 - bstopId: {}", bstopId);
+            throw new MyException(MyErrorCode.BUS_ARRIVAL_UNAVAILABLE);
+        }
+
+        BusArrivalCacheSnapshot snapshot;
+        try {
+            snapshot = objectMapper.readValue(cachedJson, BusArrivalCacheSnapshot.class);
+        } catch (Exception e) {
+            log.error("Redis 버스 스냅샷 역직렬화 실패 - bstopId: {}", bstopId, e);
+            throw new MyException(MyErrorCode.BUS_ARRIVAL_UNAVAILABLE);
+        }
+
+        if (snapshot == null) {
+            throw new MyException(MyErrorCode.BUS_ARRIVAL_UNAVAILABLE);
+        }
+
+        long ageMillis = clock.millis() - snapshot.getUpdatedAt();
+        if (ageMillis > maxStaleSeconds * 1000L) {
+            log.warn("버스 도착 정보 스냅샷 만료(미갱신 {}ms > 허용 {}ms) - bstopId: {}",
+                    ageMillis, maxStaleSeconds * 1000L, bstopId);
+            throw new MyException(MyErrorCode.BUS_ARRIVAL_UNAVAILABLE);
+        }
+
+        return new ArrayList<>(snapshot.getItems() != null ? snapshot.getItems() : List.of());
     }
 
     public List<BusArrivalItemDto> augmentWithEstimatedArrivals(String bstopId, List<BusArrivalItemDto> realTimeArrivals) {
@@ -350,7 +372,7 @@ public class BusService {
             try {
                 BusArrivalItemDto item = objectMapper.readValue(cachedEst, BusArrivalItemDto.class);
                 if (item.getObservedAt() != null) {
-                    long elapsedSec = (System.currentTimeMillis() - item.getObservedAt()) / 1000;
+                    long elapsedSec = Math.max(0L, (clock.millis() - item.getObservedAt()) / 1000);
                     int baseSec = item.getEstimatedArrivalSeconds() != null ? item.getEstimatedArrivalSeconds() : 0;
                     if (baseSec > 0) {
                         int dynamicRemaining = Math.max(60, baseSec - (int) elapsedSec);
@@ -526,19 +548,6 @@ public class BusService {
                 .map(section -> {
                     BusRouteSectionResponseDto dto = BusRouteSectionResponseDto.from(section);
                     String combinedNotice = dto.getBusNotice();
-
-                    if (combinedNotice == null || combinedNotice.isBlank()) {
-                        String dbFirstLastTime = calculateStopFirstLastTime(section.getStartBstopId(), section.getRouteId());
-                        String allocGap = busApiService.fetchAllocGap(section.getRouteId());
-
-                        if (dbFirstLastTime != null && allocGap != null) {
-                            combinedNotice = dbFirstLastTime + "\n" + allocGap;
-                        } else if (dbFirstLastTime != null) {
-                            combinedNotice = dbFirstLastTime;
-                        } else if (allocGap != null) {
-                            combinedNotice = allocGap;
-                        }
-                    }
 
                     String alias = busStopAliasRepository.findByBstopId(section.getStartBstopId())
                             .map(kr.inuappcenterportal.inuportal.domain.bus.entity.BusStopAlias::getStopAlias)
@@ -857,9 +866,11 @@ public class BusService {
 
             // 실시간 도착 API에서도 추가 보완
             List<BusArrivalItemDto> arrivals = busApiService.fetchBusArrivals(startBstopId);
-            for (BusArrivalItemDto arrival : arrivals) {
-                if (arrival.getRouteId() != null && !arrival.getRouteId().isBlank()) {
-                    candidateRoutes.putIfAbsent(arrival.getRouteId(), arrival.getRouteNo());
+            if (arrivals != null) {
+                for (BusArrivalItemDto arrival : arrivals) {
+                    if (arrival.getRouteId() != null && !arrival.getRouteId().isBlank()) {
+                        candidateRoutes.putIfAbsent(arrival.getRouteId(), arrival.getRouteNo());
+                    }
                 }
             }
 

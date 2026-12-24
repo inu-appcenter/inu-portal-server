@@ -10,6 +10,8 @@ import kr.inuappcenterportal.inuportal.domain.bus.dto.BusRouteSectionResponseDto
 import kr.inuappcenterportal.inuportal.domain.bus.dto.BusStopAliasDto;
 import kr.inuappcenterportal.inuportal.domain.bus.service.BusService;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
+import kr.inuappcenterportal.inuportal.global.exception.ex.MyErrorCode;
+import kr.inuappcenterportal.inuportal.global.exception.ex.MyException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -284,9 +286,22 @@ public class BusAgentTool implements AgentTool {
 
             } else {
                 // 실시간 도착 정보 조회
-                List<BusArrivalItemDto> rawArrivals = matchedBstopId != null
-                        ? busService.getRealtimeArrivals(matchedBstopId)
-                        : Collections.emptyList();
+                List<BusArrivalItemDto> rawArrivals;
+                try {
+                    rawArrivals = matchedBstopId != null
+                            ? busService.getRealtimeArrivals(matchedBstopId)
+                            : Collections.emptyList();
+                } catch (MyException e) {
+                    if (e.getErrorCode() == MyErrorCode.BUS_ARRIVAL_UNAVAILABLE) {
+                        log.warn("버스 실시간 도착 정보 연동 오류 - bstopId: {}", matchedBstopId);
+                        return new ToolResult(
+                                "현재 공공데이터 버스 정보 연동에 오류가 있어 실시간 도착 정보를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.",
+                                null,
+                                null
+                        );
+                    }
+                    throw e;
+                }
 
                 List<BusArrivalItemDto> arrivals = rawArrivals.stream()
                         .filter(a -> validRouteNos.contains(a.getRouteNo()))

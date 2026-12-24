@@ -45,4 +45,25 @@ public class WebClientConfig {
                 .clientConnector(new ReactorClientHttpConnector(httpClient))
                 .build();
     }
+
+    @Bean("busWebClient")
+    public WebClient busWebClient() {
+        DefaultUriBuilderFactory busFactory = new DefaultUriBuilderFactory();
+        busFactory.setEncodingMode(DefaultUriBuilderFactory.EncodingMode.VALUES_ONLY);
+
+        HttpClient busHttpClient = HttpClient.create()
+                .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 3000)
+                .responseTimeout(Duration.ofSeconds(5))
+                .secure(sslSpec -> sslSpec
+                        .sslContext(Http11SslContextSpec.forClient())
+                        .handshakeTimeout(Duration.ofSeconds(5)));
+
+        return WebClient.builder()
+                .uriBuilderFactory(busFactory)
+                .defaultHeader(org.springframework.http.HttpHeaders.USER_AGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+                .defaultHeader(org.springframework.http.HttpHeaders.ACCEPT, "application/xml, text/xml, */*")
+                .codecs(configurer -> configurer.defaultCodecs().maxInMemorySize(2 * 1024 * 1024))
+                .clientConnector(new ReactorClientHttpConnector(busHttpClient))
+                .build();
+    }
 }
