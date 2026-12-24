@@ -164,6 +164,8 @@ jobs:
               -e SCHOOL_API_AUTH_KEY="${{ secrets.SCHOOL_API_AUTH_KEY }}" \
               -e SCHOOL_API_COURSE_INFO_PATH="${{ secrets.SCHOOL_API_COURSE_INFO_PATH }}" \
               -e SCHOOL_API_COURSE_TIMETABLE_PATH="${{ secrets.SCHOOL_API_COURSE_TIMETABLE_PATH }}" \
+              -e BUS_API_BASE_URL="${{ secrets.BUS_API_BASE_URL }}" \
+              -e BUS_API_PROXY_SECRET="${{ secrets.BUS_API_PROXY_SECRET }}" \
               -v ${{ secrets.MOUNT_PATH }}:/intip \
               -v ${{ secrets.MOUNT_PATH }}-dev:/intip-dev \
               --name ${{ secrets.APPLICATION_NAME }}-dev ${{ secrets.USERNAME }}/${{ secrets.PROJECT_NAME }}:dev
