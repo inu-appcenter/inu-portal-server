@@ -39,7 +39,8 @@ public class BusScheduler {
     private final BusRouteSectionRepository busRouteSectionRepository;
     private final RedisService redisService;
     private final ObjectMapper objectMapper;
-    private final BusService busService;
+    private final BusQueryService busQueryService;
+    private final BusEstimationService busEstimationService;
     private final BusApiCircuitBreaker circuitBreaker;
     private final BusHistoryPersistenceService busHistoryPersistenceService;
     private final Clock clock;
@@ -55,7 +56,7 @@ public class BusScheduler {
             lockAtLeastFor = "PT5S"
     )
     public void pollTargetStopsArrivalData() {
-        if (!busService.isBusServiceEnabled()) {
+        if (!busQueryService.isBusServiceEnabled()) {
             log.trace("DB 설정에 의해 버스 실시간 도착 정보 수집 및 API 호출이 비활성화(OFF)되어 있습니다.");
             return;
         }
@@ -77,16 +78,31 @@ public class BusScheduler {
         // 서킷 OPEN 상태에서는 대표 정류장 1개만 프로브해 복구 여부를 확인한다.
         if (circuitBreaker.isOpen()) {
             BusTargetStop probeStop = activeStops.get(0);
-            List<BusArrivalItemDto> probeArrivals = busApiService.fetchBusArrivals(probeStop.getBstopId(), routeNoMap);
+            List<BusArrivalItemDto> probeArrivals;
+            try {
+                probeArrivals = busApiService.fetchBusArrivals(probeStop.getBstopId(), routeNoMap);
+            } catch (Exception e) {
+                circuitBreaker.recordFailure();
+                log.warn("버스 API 서킷 OPEN 유지 - 대표 정류장({}) 프로브 예외 발생, 나머지 {}개 정류장 수집 건너뜀",
+                        probeStop.getBstopId(), Math.max(0, activeStops.size() - 1), e);
+                return;
+            }
+
             if (probeArrivals == null) {
                 circuitBreaker.recordFailure();
                 log.warn("버스 API 서킷 OPEN 유지 - 대표 정류장({}) 프로브 실패, 나머지 {}개 정류장 수집 건너뜀",
                         probeStop.getBstopId(), Math.max(0, activeStops.size() - 1));
                 return;
             }
+
             circuitBreaker.recordSuccess();
             log.info("버스 API 서킷 CLOSED 복구 - 대표 정류장({}) 프로브 성공, 전체 수집 재개", probeStop.getBstopId());
-            processStopSuccess(probeStop, probeArrivals);
+            try {
+                processStopSuccess(probeStop, probeArrivals);
+            } catch (Exception e) {
+                log.error("대표 정류장({}) 복구 직후 후처리(캐시/이력 저장) 실패 - 나머지 정류장 수집은 계속 진행합니다.",
+                        probeStop.getBstopId(), e);
+            }
             startIndex = 1;
         }
 
@@ -94,7 +110,6 @@ public class BusScheduler {
 
         for (int i = startIndex; i < activeStops.size(); i++) {
             BusTargetStop stop = activeStops.get(i);
-            // 첫 호출이 아닌 경우 공공데이터포털 초당 트래픽(TPS) 제한 초과 방지를 위한 짧은 딜레이 (300ms)
             if (i > 0) {
                 try {
                     Thread.sleep(INTER_STOP_DELAY_MS);
@@ -140,7 +155,7 @@ public class BusScheduler {
 
     private void processStopSuccess(BusTargetStop stop, List<BusArrivalItemDto> rawArrivals) {
         // 정상 수집 시에만 기점 미수신 노선에 대한 과거 기록 기반 추정치를 보강한다.
-        List<BusArrivalItemDto> finalArrivals = busService.augmentWithEstimatedArrivals(stop.getBstopId(), rawArrivals);
+        List<BusArrivalItemDto> finalArrivals = busEstimationService.augmentWithEstimatedArrivals(stop.getBstopId(), rawArrivals);
 
         BusArrivalCacheSnapshot snapshot = BusArrivalCacheSnapshot.builder()
                 .updatedAt(clock.millis())
@@ -150,7 +165,7 @@ public class BusScheduler {
         try {
             String snapshotJson = objectMapper.writeValueAsString(snapshot);
             redisService.storeValueWithExpire(
-                    BusService.REALTIME_SNAPSHOT_KEY_PREFIX + stop.getBstopId(),
+                    BusArrivalCacheSnapshot.KEY_PREFIX + stop.getBstopId(),
                     snapshotJson,
                     SNAPSHOT_TTL_SECONDS,
                     TimeUnit.SECONDS

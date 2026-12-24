@@ -16,6 +16,8 @@ import java.util.List;
 @NoArgsConstructor
 @AllArgsConstructor
 public class BusArrivalCacheSnapshot {
+    public static final String KEY_PREFIX = "bus_realtime:snapshot:";
+
     private long updatedAt;
     private List<BusArrivalItemDto> items;
 }
