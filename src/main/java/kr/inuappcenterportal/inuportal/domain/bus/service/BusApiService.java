@@ -1,12 +1,16 @@
 package kr.inuappcenterportal.inuportal.domain.bus.service;
 
 import kr.inuappcenterportal.inuportal.domain.bus.dto.BusArrivalItemDto;
+import kr.inuappcenterportal.inuportal.domain.bus.dto.BusRouteInfoItemDto;
 import kr.inuappcenterportal.inuportal.domain.bus.dto.BusRouteStopDto;
+import kr.inuappcenterportal.inuportal.domain.bus.dto.BusStopSearchDto;
+import kr.inuappcenterportal.inuportal.domain.bus.util.GeoCoordinateConverter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
@@ -20,21 +24,32 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
+import java.util.function.Predicate;
 
 @Service
 @Slf4j
 public class BusApiService {
 
-    private final WebClient webClient;
+    private static final String DEFAULT_BASE_URL = "https://apis.data.go.kr";
+    private static final boolean IS_API_ENABLED = true;
 
-    public BusApiService(@Qualifier("busWebClient") WebClient webClient) {
-        this.webClient = webClient;
-    }
+    private static final String ARRIVAL_API_PATH = "/6280000/busArrivalService/getAllRouteBusArrivalList";
+    private static final String ROUTE_SECTION_API_PATH = "/6280000/busRouteService/getBusRouteSectionList";
+    private static final String ROUTE_INFO_API_PATH = "/6280000/busRouteService/getBusRouteId";
+    private static final String STOP_SEARCH_API_PATH = "/6280000/busStationService/getBusStationNmList";
+    private static final String STOP_ID_SEARCH_API_PATH = "/6280000/busStationService/getBusStationIdList";
+    private static final String STATION_VIA_ROUTE_API_PATH = "/6280000/busStationService/getBusStationViaRouteList";
+
+    private static final Map<String, String> ALLOC_GAP_CACHE = new ConcurrentHashMap<>();
+
+    private final WebClient webClient;
 
     @Value("${weatherKey:${busApiKey:}}")
     private String busApiKey;
-
-    private static final String DEFAULT_BASE_URL = "https://apis.data.go.kr";
 
     @Value("${bus.api.base-url:https://apis.data.go.kr}")
     private String busApiBaseUrl = DEFAULT_BASE_URL;
@@ -42,23 +57,9 @@ public class BusApiService {
     @Value("${bus.api.proxy-secret:}")
     private String busApiProxySecret = "";
 
-
-
-
-    private static final java.util.Map<String, String> ALLOC_GAP_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
-
-
-    // API 키 만료 시 false로 변경하여 공공데이터포털 연동 일시 중단 가능
-    private static final boolean IS_API_ENABLED = true;
-
-    private static final String ARRIVAL_API_PATH = "/6280000/busArrivalService/getAllRouteBusArrivalList";
-    private static final String ROUTE_SECTION_API_PATH = "/6280000/busRouteService/getBusRouteSectionList";
-    private static final String ROUTE_INFO_API_PATH = "/6280000/busRouteService/getBusRouteId";
-    private static final String ROUTE_NO_SEARCH_API_PATH = "/6280000/busRouteService/getBusRouteNo";
-    private static final String STOP_SEARCH_API_PATH = "/6280000/busStationService/getBusStationNmList";
-
-    private static final String STOP_ID_SEARCH_API_PATH = "/6280000/busStationService/getBusStationIdList";
-    private static final String STATION_VIA_ROUTE_API_PATH = "/6280000/busStationService/getBusStationViaRouteList";
+    public BusApiService(@Qualifier("busWebClient") WebClient webClient) {
+        this.webClient = webClient;
+    }
 
     String resolveBaseUrl() {
         if (busApiBaseUrl == null || busApiBaseUrl.isBlank()) {
@@ -72,14 +73,13 @@ public class BusApiService {
         return resolveBaseUrl() + path + "?" + query;
     }
 
-
-    public List<kr.inuappcenterportal.inuportal.domain.bus.dto.BusStopSearchDto> searchBusStops(String keyword) {
+    public List<BusStopSearchDto> searchBusStops(String keyword) {
         if (!IS_API_ENABLED || busApiKey == null || busApiKey.isBlank() || keyword == null || keyword.isBlank()) {
             return List.of();
         }
 
         String trimmed = keyword.trim();
-        List<kr.inuappcenterportal.inuportal.domain.bus.dto.BusStopSearchDto> results = new ArrayList<>();
+        List<BusStopSearchDto> results = new ArrayList<>();
         boolean isNumeric = trimmed.matches("^[0-9]+$");
 
         try {
@@ -110,32 +110,23 @@ public class BusApiService {
                 results.addAll(parseBusStopXml(xmlResponse));
             }
 
-
-            // 중복 bstopId 제거
             return results.stream()
-                    .filter(distinctByKey(kr.inuappcenterportal.inuportal.domain.bus.dto.BusStopSearchDto::getBstopId))
+                    .filter(distinctByKey(BusStopSearchDto::getBstopId))
                     .toList();
 
         } catch (Exception e) {
             log.error("정류소 검색 API 호출 실패 (keyword: {})", keyword, e);
             return results.stream()
-                    .filter(distinctByKey(kr.inuappcenterportal.inuportal.domain.bus.dto.BusStopSearchDto::getBstopId))
+                    .filter(distinctByKey(BusStopSearchDto::getBstopId))
                     .toList();
         }
     }
 
-    private static <T> java.util.function.Predicate<T> distinctByKey(java.util.function.Function<? super T, ?> keyExtractor) {
-        java.util.Set<Object> seen = java.util.concurrent.ConcurrentHashMap.newKeySet();
-        return t -> seen.add(keyExtractor.apply(t));
-    }
-
-
-
     public List<BusArrivalItemDto> fetchBusArrivals(String bstopId) {
-        return fetchBusArrivals(bstopId, java.util.Map.of());
+        return fetchBusArrivals(bstopId, Map.of());
     }
 
-    public List<BusArrivalItemDto> fetchBusArrivals(String bstopId, java.util.Map<String, String> routeNoMap) {
+    public List<BusArrivalItemDto> fetchBusArrivals(String bstopId, Map<String, String> routeNoMap) {
         if (bstopId == null || bstopId.isBlank()) {
             return List.of();
         }
@@ -159,7 +150,7 @@ public class BusApiService {
                 return null;
             }
 
-            List<BusArrivalItemDto> parsed = parseArrivalXml(xmlResponse, routeNoMap != null ? routeNoMap : java.util.Map.of());
+            List<BusArrivalItemDto> parsed = parseArrivalXml(xmlResponse, routeNoMap != null ? routeNoMap : Map.of());
             if (parsed == null) {
                 log.warn("공공데이터 버스 도착정보 API 에러 XML 수신 - bstopId: {}", bstopId);
                 return null;
@@ -188,7 +179,7 @@ public class BusApiService {
                 return response;
             }
             return null;
-        } catch (org.springframework.web.reactive.function.client.WebClientResponseException e) {
+        } catch (WebClientResponseException e) {
             if (e.getStatusCode().value() == 429) {
                 log.warn("공공데이터 API 429 Rate Limit 감지. 즉시 실패 반환합니다 (url: {})", url);
                 return null;
@@ -201,7 +192,7 @@ public class BusApiService {
         }
     }
 
-    public List<kr.inuappcenterportal.inuportal.domain.bus.dto.BusRouteInfoItemDto> fetchRoutesViaStation(String bstopId) {
+    public List<BusRouteInfoItemDto> fetchRoutesViaStation(String bstopId) {
         if (!IS_API_ENABLED || busApiKey == null || busApiKey.isBlank() || bstopId == null || bstopId.isBlank()) {
             return List.of();
         }
@@ -215,13 +206,13 @@ public class BusApiService {
                 return List.of();
             }
 
-            List<kr.inuappcenterportal.inuportal.domain.bus.dto.BusRouteInfoItemDto> routes = new ArrayList<>();
-            DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
-            DocumentBuilder builder = factory.newDocumentBuilder();
-            Document doc = builder.parse(new InputSource(new StringReader(xmlResponse)));
+            List<BusRouteInfoItemDto> routes = new ArrayList<>();
+            Document doc = parseXml(xmlResponse);
 
             NodeList items = doc.getElementsByTagName("itemList");
-            if (items.getLength() == 0) items = doc.getElementsByTagName("item");
+            if (items.getLength() == 0) {
+                items = doc.getElementsByTagName("item");
+            }
 
             for (int i = 0; i < items.getLength(); i++) {
                 Element item = (Element) items.item(i);
@@ -232,7 +223,7 @@ public class BusApiService {
                 if (routeNo.isBlank()) routeNo = getTagValue("routeNo", item);
 
                 if (!routeId.isBlank()) {
-                    routes.add(kr.inuappcenterportal.inuportal.domain.bus.dto.BusRouteInfoItemDto.builder()
+                    routes.add(BusRouteInfoItemDto.builder()
                             .routeId(routeId)
                             .routeNo(routeNo)
                             .build());
@@ -265,12 +256,11 @@ public class BusApiService {
                 return null;
             }
 
-            DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
-            DocumentBuilder builder = factory.newDocumentBuilder();
-            Document doc = builder.parse(new InputSource(new StringReader(xmlResponse)));
-
+            Document doc = parseXml(xmlResponse);
             NodeList items = doc.getElementsByTagName("itemList");
-            if (items.getLength() == 0) items = doc.getElementsByTagName("item");
+            if (items.getLength() == 0) {
+                items = doc.getElementsByTagName("item");
+            }
 
             if (items.getLength() > 0) {
                 Element item = (Element) items.item(0);
@@ -319,7 +309,6 @@ public class BusApiService {
         return null;
     }
 
-
     public List<BusRouteStopDto> fetchRouteStops(String routeId) {
         if (!IS_API_ENABLED || busApiKey == null || busApiKey.isBlank()) {
             return List.of();
@@ -341,51 +330,10 @@ public class BusApiService {
         }
     }
 
-
-    private static final java.util.Map<String, String> DYNAMIC_ROUTE_NO_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
-
-    public String fetchRouteNoDynamically(String routeId) {
-        if (!IS_API_ENABLED || busApiKey == null || busApiKey.isBlank() || routeId == null || routeId.isBlank()) {
-            return "";
-        }
-
-        String cached = DYNAMIC_ROUTE_NO_CACHE.get(routeId);
-        if (cached != null) {
-            return cached;
-        }
-
-        try {
-            String url = buildApiUrl(ROUTE_INFO_API_PATH,
-                    String.format("serviceKey=%s&routeId=%s&pageNo=1&numOfRows=1", busApiKey, routeId.trim()));
-            String xml = executeGetXml(url);
-            if (xml != null && !xml.isBlank()) {
-                DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
-                Document doc = factory.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
-                NodeList items = doc.getElementsByTagName("itemList");
-                if (items.getLength() == 0) items = doc.getElementsByTagName("item");
-                if (items.getLength() > 0) {
-                    Element item = (Element) items.item(0);
-                    String routeNo = getTagValue("ROUTENO", item);
-                    if (!routeNo.isBlank()) {
-                        DYNAMIC_ROUTE_NO_CACHE.put(routeId, routeNo);
-                        return routeNo;
-                    }
-                }
-            }
-        } catch (Exception e) {
-            log.warn("노선 정보 API로부터 routeNo 동적 조회 실패 (routeId: {})", routeId, e);
-        }
-
-        DYNAMIC_ROUTE_NO_CACHE.put(routeId, "");
-        return "";
-    }
-
-    List<BusArrivalItemDto> parseArrivalXml(String xmlData, java.util.Map<String, String> routeNoMap) throws Exception {
+    List<BusArrivalItemDto> parseArrivalXml(String xmlData, Map<String, String> routeNoMap) throws Exception {
         long observedAt = System.currentTimeMillis();
         List<BusArrivalItemDto> result = new ArrayList<>();
-        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
-        DocumentBuilder builder = factory.newDocumentBuilder();
-        Document doc = builder.parse(new InputSource(new StringReader(xmlData)));
+        Document doc = parseXml(xmlData);
 
         if (isErrorResponseXml(doc)) {
             return null;
@@ -425,12 +373,12 @@ public class BusApiService {
 
     private List<BusRouteStopDto> parseRouteStopXml(String xmlData) throws Exception {
         List<BusRouteStopDto> result = new ArrayList<>();
-        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
-        DocumentBuilder builder = factory.newDocumentBuilder();
-        Document doc = builder.parse(new InputSource(new StringReader(xmlData)));
+        Document doc = parseXml(xmlData);
 
         NodeList items = doc.getElementsByTagName("itemList");
-        if (items.getLength() == 0) items = doc.getElementsByTagName("item");
+        if (items.getLength() == 0) {
+            items = doc.getElementsByTagName("item");
+        }
 
         for (int i = 0; i < items.getLength(); i++) {
             Element item = (Element) items.item(i);
@@ -453,10 +401,8 @@ public class BusApiService {
 
             Double lat = rawLat;
             Double lng = rawLng;
-
             if (rawLat != null && rawLng != null) {
-                // POSX(rawLng), POSY(rawLat) 형태의 TM 좌표를 WGS84 위경도로 변환
-                double[] converted = kr.inuappcenterportal.inuportal.domain.bus.util.GeoCoordinateConverter.tmToWgs84(rawLng, rawLat);
+                double[] converted = GeoCoordinateConverter.tmToWgs84(rawLng, rawLat);
                 lat = converted[0];
                 lng = converted[1];
             }
@@ -478,12 +424,9 @@ public class BusApiService {
         return result;
     }
 
-
-    private List<kr.inuappcenterportal.inuportal.domain.bus.dto.BusStopSearchDto> parseBusStopXml(String xmlData) throws Exception {
-        List<kr.inuappcenterportal.inuportal.domain.bus.dto.BusStopSearchDto> result = new ArrayList<>();
-        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
-        DocumentBuilder builder = factory.newDocumentBuilder();
-        Document doc = builder.parse(new InputSource(new StringReader(xmlData)));
+    private List<BusStopSearchDto> parseBusStopXml(String xmlData) throws Exception {
+        List<BusStopSearchDto> result = new ArrayList<>();
+        Document doc = parseXml(xmlData);
 
         NodeList items = doc.getElementsByTagName("itemList");
         if (items.getLength() == 0) {
@@ -521,15 +464,14 @@ public class BusApiService {
 
             Double lat = rawLat;
             Double lng = rawLng;
-
             if (rawLat != null && rawLng != null) {
-                double[] converted = kr.inuappcenterportal.inuportal.domain.bus.util.GeoCoordinateConverter.tmToWgs84(rawLng, rawLat);
+                double[] converted = GeoCoordinateConverter.tmToWgs84(rawLng, rawLat);
                 lat = converted[0];
                 lng = converted[1];
             }
 
             if (!bstopId.isBlank() && !bstopNm.isBlank()) {
-                result.add(kr.inuappcenterportal.inuportal.domain.bus.dto.BusStopSearchDto.builder()
+                result.add(BusStopSearchDto.builder()
                         .bstopId(bstopId)
                         .bstopName(bstopNm)
                         .bstopNo(bstopNo)
@@ -542,6 +484,11 @@ public class BusApiService {
         return result;
     }
 
+    private Document parseXml(String xmlData) throws Exception {
+        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        DocumentBuilder builder = factory.newDocumentBuilder();
+        return builder.parse(new InputSource(new StringReader(xmlData)));
+    }
 
     private boolean isErrorResponseXml(Document doc) {
         if (doc.getElementsByTagName("cmmMsgHeader").getLength() > 0
@@ -575,5 +522,9 @@ public class BusApiService {
         }
         return "";
     }
-}
 
+    private static <T> Predicate<T> distinctByKey(Function<? super T, ?> keyExtractor) {
+        Set<Object> seen = ConcurrentHashMap.newKeySet();
+        return t -> seen.add(keyExtractor.apply(t));
+    }
+}
