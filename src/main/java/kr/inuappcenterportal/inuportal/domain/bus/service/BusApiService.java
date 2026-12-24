@@ -34,6 +34,14 @@ public class BusApiService {
     @Value("${weatherKey:${busApiKey:}}")
     private String busApiKey;
 
+    private static final String DEFAULT_BASE_URL = "https://apis.data.go.kr";
+
+    @Value("${bus.api.base-url:https://apis.data.go.kr}")
+    private String busApiBaseUrl = DEFAULT_BASE_URL;
+
+    @Value("${bus.api.proxy-secret:}")
+    private String busApiProxySecret = "";
+
 
 
 
@@ -43,14 +51,26 @@ public class BusApiService {
     // API 키 만료 시 false로 변경하여 공공데이터포털 연동 일시 중단 가능
     private static final boolean IS_API_ENABLED = true;
 
-    private static final String ARRIVAL_API_URL = "https://apis.data.go.kr/6280000/busArrivalService/getAllRouteBusArrivalList";
-    private static final String ROUTE_SECTION_API_URL = "https://apis.data.go.kr/6280000/busRouteService/getBusRouteSectionList";
-    private static final String ROUTE_INFO_API_URL = "https://apis.data.go.kr/6280000/busRouteService/getBusRouteId";
-    private static final String ROUTE_NO_SEARCH_API_URL = "https://apis.data.go.kr/6280000/busRouteService/getBusRouteNo";
-    private static final String STOP_SEARCH_API_URL = "https://apis.data.go.kr/6280000/busStationService/getBusStationNmList";
+    private static final String ARRIVAL_API_PATH = "/6280000/busArrivalService/getAllRouteBusArrivalList";
+    private static final String ROUTE_SECTION_API_PATH = "/6280000/busRouteService/getBusRouteSectionList";
+    private static final String ROUTE_INFO_API_PATH = "/6280000/busRouteService/getBusRouteId";
+    private static final String ROUTE_NO_SEARCH_API_PATH = "/6280000/busRouteService/getBusRouteNo";
+    private static final String STOP_SEARCH_API_PATH = "/6280000/busStationService/getBusStationNmList";
 
-    private static final String STOP_ID_SEARCH_API_URL = "https://apis.data.go.kr/6280000/busStationService/getBusStationIdList";
-    private static final String STATION_VIA_ROUTE_API_URL = "https://apis.data.go.kr/6280000/busStationService/getBusStationViaRouteList";
+    private static final String STOP_ID_SEARCH_API_PATH = "/6280000/busStationService/getBusStationIdList";
+    private static final String STATION_VIA_ROUTE_API_PATH = "/6280000/busStationService/getBusStationViaRouteList";
+
+    String resolveBaseUrl() {
+        if (busApiBaseUrl == null || busApiBaseUrl.isBlank()) {
+            return DEFAULT_BASE_URL;
+        }
+        String trimmed = busApiBaseUrl.trim();
+        return trimmed.endsWith("/") ? trimmed.substring(0, trimmed.length() - 1) : trimmed;
+    }
+
+    private String buildApiUrl(String path, String query) {
+        return resolveBaseUrl() + path + "?" + query;
+    }
 
 
     public List<kr.inuappcenterportal.inuportal.domain.bus.dto.BusStopSearchDto> searchBusStops(String keyword) {
@@ -66,8 +86,8 @@ public class BusApiService {
             // 1. 숫자인 경우 정류소 ID/번호 조회 (getBusStationIdList)
             if (isNumeric) {
                 try {
-                    String idUrl = String.format("%s?serviceKey=%s&bstopId=%s&pageNo=1&numOfRows=30",
-                            STOP_ID_SEARCH_API_URL, busApiKey, trimmed);
+                    String idUrl = buildApiUrl(STOP_ID_SEARCH_API_PATH,
+                            String.format("serviceKey=%s&bstopId=%s&pageNo=1&numOfRows=30", busApiKey, trimmed));
                     String xmlResp = executeGetXml(idUrl);
                     if (xmlResp != null && !xmlResp.isBlank()) {
                         results.addAll(parseBusStopXml(xmlResp));
@@ -79,8 +99,8 @@ public class BusApiService {
 
             // 2. 정류소명 검색 (getBusStationNmList)
             String encodedKeyword = URLEncoder.encode(trimmed, StandardCharsets.UTF_8);
-            String nameUrl = String.format("%s?serviceKey=%s&bstopNm=%s&pageNo=1&numOfRows=50",
-                    STOP_SEARCH_API_URL, busApiKey, encodedKeyword);
+            String nameUrl = buildApiUrl(STOP_SEARCH_API_PATH,
+                    String.format("serviceKey=%s&bstopNm=%s&pageNo=1&numOfRows=50", busApiKey, encodedKeyword));
 
             String xmlResponse = executeGetXml(nameUrl);
             if (xmlResponse != null && !xmlResponse.isBlank()) {
@@ -128,8 +148,8 @@ public class BusApiService {
             String trimmedStopId = bstopId.trim();
             String encodedKey = URLEncoder.encode(busApiKey, StandardCharsets.UTF_8);
             String encodedBstopId = URLEncoder.encode(trimmedStopId, StandardCharsets.UTF_8);
-            String url = String.format("%s?serviceKey=%s&bstopId=%s&pageNo=1&numOfRows=30",
-                    ARRIVAL_API_URL, encodedKey, encodedBstopId);
+            String url = buildApiUrl(ARRIVAL_API_PATH,
+                    String.format("serviceKey=%s&bstopId=%s&pageNo=1&numOfRows=30", encodedKey, encodedBstopId));
 
             String xmlResponse = executeGetXml(url);
 
@@ -156,9 +176,11 @@ public class BusApiService {
 
     private String executeGetXml(String url) {
         try {
-            String response = webClient.get()
-                    .uri(URI.create(url))
-                    .retrieve()
+            WebClient.RequestHeadersSpec<?> req = webClient.get().uri(URI.create(url));
+            if (busApiProxySecret != null && !busApiProxySecret.isBlank()) {
+                req = req.header("X-Proxy-Secret", busApiProxySecret);
+            }
+            String response = req.retrieve()
                     .bodyToMono(String.class)
                     .block();
 
@@ -185,8 +207,8 @@ public class BusApiService {
         }
 
         try {
-            String url = String.format("%s?serviceKey=%s&bstopId=%s&pageNo=1&numOfRows=100",
-                    STATION_VIA_ROUTE_API_URL, busApiKey, bstopId.trim());
+            String url = buildApiUrl(STATION_VIA_ROUTE_API_PATH,
+                    String.format("serviceKey=%s&bstopId=%s&pageNo=1&numOfRows=100", busApiKey, bstopId.trim()));
 
             String xmlResponse = executeGetXml(url);
             if (xmlResponse == null || xmlResponse.isBlank()) {
@@ -234,8 +256,8 @@ public class BusApiService {
         }
 
         try {
-            String url = String.format("%s?serviceKey=%s&routeId=%s&pageNo=1&numOfRows=10",
-                    ROUTE_INFO_API_URL, busApiKey, routeId.trim());
+            String url = buildApiUrl(ROUTE_INFO_API_PATH,
+                    String.format("serviceKey=%s&routeId=%s&pageNo=1&numOfRows=10", busApiKey, routeId.trim()));
 
             String xmlResponse = executeGetXml(url);
             if (xmlResponse == null || xmlResponse.isBlank()) {
@@ -304,8 +326,8 @@ public class BusApiService {
         }
 
         try {
-            String url = String.format("%s?serviceKey=%s&routeId=%s&pageNo=1&numOfRows=200",
-                    ROUTE_SECTION_API_URL, busApiKey, routeId);
+            String url = buildApiUrl(ROUTE_SECTION_API_PATH,
+                    String.format("serviceKey=%s&routeId=%s&pageNo=1&numOfRows=200", busApiKey, routeId));
 
             String xmlResponse = executeGetXml(url);
             if (xmlResponse == null || xmlResponse.isBlank()) {
@@ -333,8 +355,8 @@ public class BusApiService {
         }
 
         try {
-            String url = String.format("%s?serviceKey=%s&routeId=%s&pageNo=1&numOfRows=1",
-                    ROUTE_INFO_API_URL, busApiKey, routeId.trim());
+            String url = buildApiUrl(ROUTE_INFO_API_PATH,
+                    String.format("serviceKey=%s&routeId=%s&pageNo=1&numOfRows=1", busApiKey, routeId.trim()));
             String xml = executeGetXml(url);
             if (xml != null && !xml.isBlank()) {
                 DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();

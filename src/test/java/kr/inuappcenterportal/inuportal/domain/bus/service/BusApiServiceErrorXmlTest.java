@@ -80,4 +80,17 @@ class BusApiServiceErrorXmlTest {
         assertThat(result).hasSize(1);
         assertThat(result.get(0).getRouteNo()).isEqualTo("순환46");
     }
+
+    @Test
+    @DisplayName("resolveBaseUrl은 공백 시 기본 공공데이터 URL을 반환하고 끝 슬래시를 제거한다")
+    void resolvesBaseUrlSafely() {
+        BusApiService service = createService("dummy-key");
+        assertThat(service.resolveBaseUrl()).isEqualTo("https://apis.data.go.kr");
+
+        ReflectionTestUtils.setField(service, "busApiBaseUrl", "   ");
+        assertThat(service.resolveBaseUrl()).isEqualTo("https://apis.data.go.kr");
+
+        ReflectionTestUtils.setField(service, "busApiBaseUrl", "https://bus-proxy.stargaja.com/");
+        assertThat(service.resolveBaseUrl()).isEqualTo("https://bus-proxy.stargaja.com");
+    }
 }
