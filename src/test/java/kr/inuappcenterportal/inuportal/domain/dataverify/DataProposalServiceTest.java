@@ -163,8 +163,12 @@ class DataProposalServiceTest {
         Member admin = Member.builder().studentId("admin").roles(List.of("ROLE_ADMIN")).build();
         handler.applyProposal(admin, proposal, null);
 
+        ArgumentCaptor<Member> authorCaptor = ArgumentCaptor.forClass(Member.class);
         ArgumentCaptor<CampusPlaceUpdateRequest> captor = ArgumentCaptor.forClass(CampusPlaceUpdateRequest.class);
-        verify(campusPlaceService).updatePlace(eq(admin), eq(53L), captor.capture());
+        verify(campusPlaceService).updatePlace(authorCaptor.capture(), eq(53L), captor.capture());
+
+        assertNull(authorCaptor.getValue().getId());
+        assertEquals(CampusMapVerifyHandler.AI_EDITOR_NICKNAME, authorCaptor.getValue().getNickname());
 
         CampusPlaceUpdateRequest req = captor.getValue();
         assertEquals("카페ING 도서관점", req.getName());
@@ -206,8 +210,11 @@ class DataProposalServiceTest {
         Member admin = Member.builder().studentId("admin").roles(List.of("ROLE_ADMIN")).build();
         handler.applyProposal(admin, matched, null);
 
+        ArgumentCaptor<Member> authorCaptor = ArgumentCaptor.forClass(Member.class);
         ArgumentCaptor<CampusPlaceCreateRequest> captor = ArgumentCaptor.forClass(CampusPlaceCreateRequest.class);
-        verify(campusPlaceService).createPlace(eq(admin), captor.capture());
+        verify(campusPlaceService).createPlace(authorCaptor.capture(), captor.capture());
+        assertNull(authorCaptor.getValue().getId());
+        assertEquals(CampusMapVerifyHandler.AI_EDITOR_NICKNAME, authorCaptor.getValue().getNickname());
         assertEquals(37.3761, captor.getValue().getLatitude());
         assertEquals(126.6345, captor.getValue().getLongitude());
         assertEquals("835-4127", captor.getValue().getAttributes().get(CampusPlaceAttributeKeys.PHONE));
@@ -299,9 +306,12 @@ class DataProposalServiceTest {
 
         var approved = service.approveProposal(admin, 11L, null, "확인 완료");
         assertEquals(DataProposalStatus.APPROVED, approved.getStatus());
+        assertEquals("admin", approved.getReviewedByNickname());
         assertEquals("확인 완료", approved.getReviewNote());
         assertNotNull(approved.getReviewedAt());
-        verify(campusPlaceService).updatePlace(eq(admin), eq(53L), any(CampusPlaceUpdateRequest.class));
+        ArgumentCaptor<Member> authorCaptor = ArgumentCaptor.forClass(Member.class);
+        verify(campusPlaceService).updatePlace(authorCaptor.capture(), eq(53L), any(CampusPlaceUpdateRequest.class));
+        assertEquals(CampusMapVerifyHandler.AI_EDITOR_NICKNAME, authorCaptor.getValue().getNickname());
     }
 
     @Test

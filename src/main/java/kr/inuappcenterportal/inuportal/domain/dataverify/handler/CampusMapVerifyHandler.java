@@ -35,6 +35,7 @@ import java.util.regex.Pattern;
 public class CampusMapVerifyHandler implements DataVerifyHandler {
 
     public static final String DOMAIN = "CAMPUS_MAP";
+    public static final String AI_EDITOR_NICKNAME = "횃불이 AI";
 
     private static final Set<CampusPlaceCategory> VERIFIABLE_CATEGORIES = Set.of(
             CampusPlaceCategory.CAFE,
@@ -97,9 +98,14 @@ public class CampusMapVerifyHandler implements DataVerifyHandler {
     public void applyProposal(Member admin, DataProposal proposal, Map<String, Object> overrideValue) {
         Map<String, Object> merged = mergeValues(proposal.getProposedValueJson(), overrideValue);
         String summary = buildEditSummary(proposal);
+        // 실제 승인 관리자는 data_proposal에 기록하고, 캠퍼스맵 이력/편집자 표기는 AI 명의로 통일한다.
+        Member aiAuthor = Member.builder()
+                .studentId(AI_EDITOR_NICKNAME)
+                .roles(List.of("ROLE_ADMIN"))
+                .build();
 
         if (proposal.getActionType() == DataProposalAction.CREATE) {
-            applyCreate(admin, merged, summary);
+            applyCreate(aiAuthor, merged, summary);
             return;
         }
 
@@ -115,11 +121,11 @@ public class CampusMapVerifyHandler implements DataVerifyHandler {
             payload.put("baseVersion", place.getCurrentVersion());
             payload.put("editSummary", summary);
             CampusPlaceArchiveRequest req = objectMapper.convertValue(payload, CampusPlaceArchiveRequest.class);
-            campusPlaceService.archivePlace(admin, place.getId(), req);
+            campusPlaceService.archivePlace(aiAuthor, place.getId(), req);
             return;
         }
 
-        applyUpdate(admin, place, merged, summary);
+        applyUpdate(aiAuthor, place, merged, summary);
     }
 
     private void applyCreate(Member admin, Map<String, Object> values, String summary) {
