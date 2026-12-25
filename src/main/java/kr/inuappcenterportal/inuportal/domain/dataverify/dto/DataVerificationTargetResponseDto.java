@@ -16,6 +16,9 @@ public class DataVerificationTargetResponseDto {
     private String targetKey;
     private DataVerifyMode mode;
     private String sourcePathPattern;
+    private String sourcePathPatternsJson;
+    private String sourceKeywordsJson;
+    private Integer maxPages;
     private String lastContentHash;
     private LocalDateTime lastVerifiedAt;
     private Integer intervalDays;
@@ -28,6 +31,9 @@ public class DataVerificationTargetResponseDto {
                 .targetKey(target.getTargetKey())
                 .mode(target.getMode())
                 .sourcePathPattern(target.getSourcePathPattern())
+                .sourcePathPatternsJson(target.getSourcePathPatternsJson())
+                .sourceKeywordsJson(target.getSourceKeywordsJson())
+                .maxPages(target.getMaxPages())
                 .lastContentHash(target.getLastContentHash())
                 .lastVerifiedAt(target.getLastVerifiedAt())
                 .intervalDays(target.getIntervalDays())

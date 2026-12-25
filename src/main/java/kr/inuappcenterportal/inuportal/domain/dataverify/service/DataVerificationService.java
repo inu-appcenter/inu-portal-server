@@ -1,5 +1,6 @@
 package kr.inuappcenterportal.inuportal.domain.dataverify.service;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import kr.inuappcenterportal.inuportal.domain.dataverify.client.AgentVerifyClient;
 import kr.inuappcenterportal.inuportal.domain.dataverify.dto.DataProposalResponseDto;
@@ -39,6 +40,9 @@ public class DataVerificationService {
 
     public static final String SEED_CAMPUS_MAP_TARGET_KEY = "campus_map_welfare_642";
     private static final String SEED_CAMPUS_MAP_PATTERN = "%/inu/642/subview.do";
+    private static final String SEED_CAMPUS_MAP_PATTERNS_JSON =
+            "[\"%/inu/642/subview.do\",\"%/bbs/ui/%artclView.do%\",\"%/bbs/coop/%artclView.do%\"]";
+    private static final int SEED_CAMPUS_MAP_MAX_PAGES = 10;
     private static final int MAX_JOB_ID_LEN = 128;
     private static final int MAX_DEDUP_KEY_LEN = 64;
     private static final int MAX_HASH_LEN = 64;
@@ -79,6 +83,8 @@ public class DataVerificationService {
                         .targetKey(SEED_CAMPUS_MAP_TARGET_KEY)
                         .mode(DataVerifyMode.BOTH)
                         .sourcePathPattern(SEED_CAMPUS_MAP_PATTERN)
+                        .sourcePathPatternsJson(SEED_CAMPUS_MAP_PATTERNS_JSON)
+                        .maxPages(SEED_CAMPUS_MAP_MAX_PAGES)
                         .intervalDays(7)
                         .enabled(true)
                         .build()));
@@ -136,9 +142,21 @@ public class DataVerificationService {
         DataVerifyHandler handler = requireHandler(target.getDomain());
         String jobId = buildJobId(target.getTargetKey());
 
+        List<String> pathPatterns = parseStringList(target.getSourcePathPatternsJson());
+        if (pathPatterns.isEmpty() && target.getSourcePathPattern() != null && !target.getSourcePathPattern().isBlank()) {
+            pathPatterns = List.of(target.getSourcePathPattern().trim());
+        }
+        List<String> keywords = parseStringList(target.getSourceKeywordsJson());
+        int maxPages = target.getMaxPages() != null && target.getMaxPages() > 0
+                ? Math.min(target.getMaxPages(), 20)
+                : 5;
+
         Map<String, Object> source = new LinkedHashMap<>();
-        source.put("pathPatterns", List.of(target.getSourcePathPattern()));
-        source.put("maxPages", 5);
+        source.put("pathPatterns", pathPatterns);
+        if (!keywords.isEmpty()) {
+            source.put("keywords", keywords);
+        }
+        source.put("maxPages", maxPages);
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("jobId", jobId);
@@ -304,6 +322,26 @@ public class DataVerificationService {
         }
         String targetKey = jobId.substring(0, sep);
         return targetRepository.findByTargetKey(targetKey).orElse(null);
+    }
+
+    private List<String> parseStringList(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            List<String> parsed = objectMapper.readValue(json, new TypeReference<List<String>>() {});
+            if (parsed == null) {
+                return List.of();
+            }
+            return parsed.stream()
+                    .filter(s -> s != null && !s.isBlank())
+                    .map(String::trim)
+                    .distinct()
+                    .toList();
+        } catch (Exception e) {
+            log.warn("data_verify_parse_list_failed error={}", e.getMessage());
+            return List.of();
+        }
     }
 
     private String toJson(Object value) {

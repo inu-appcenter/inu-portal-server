@@ -36,6 +36,7 @@ public class CampusMapVerifyHandler implements DataVerifyHandler {
 
     public static final String DOMAIN = "CAMPUS_MAP";
     public static final String AI_EDITOR_NICKNAME = "횃불이 AI";
+    public static final String RECOMMENDATION_FIELD = "recommendation";
 
     private static final Set<CampusPlaceCategory> VERIFIABLE_CATEGORIES = Set.of(
             CampusPlaceCategory.CAFE,
@@ -66,10 +67,14 @@ public class CampusMapVerifyHandler implements DataVerifyHandler {
         properties.put("roomNumber", Map.of("type", List.of("string", "null"), "maxLength", 40));
         properties.put("phone", Map.of("type", List.of("string", "null"), "maxLength", 40));
         properties.put("buildingHint", Map.of("type", List.of("string", "null"), "maxLength", 60));
+        properties.put(RECOMMENDATION_FIELD, Map.of(
+                "type", "string",
+                "enum", List.of("APPLY_PROPOSED", "KEEP_CURRENT", "NEEDS_REVIEW")
+        ));
 
         Map<String, Object> schema = new LinkedHashMap<>();
         schema.put("type", "object");
-        schema.put("required", List.of("category", "name", "locationLabel"));
+        schema.put("required", List.of("category", "name", "locationLabel", RECOMMENDATION_FIELD));
         schema.put("properties", properties);
         schema.put("additionalProperties", false);
         return schema;
@@ -77,12 +82,17 @@ public class CampusMapVerifyHandler implements DataVerifyHandler {
 
     @Override
     public String instructions() {
-        return "인천대학교 공식 편의/복지 페이지 본문을 currentItems와 대조하세요.\n"
+        return "인천대학교 공식 편의/복지 페이지와 최신 입점·폐점·이전·리모델링 공지 등 다중 출처를 교차 검증해 currentItems와 대조하세요.\n"
                 + "1. 식당/카페/편의점/매점/휴게음식점 항목만 대상으로 합니다(서점·은행·우체국·안경점·미용실 등 기타 복지시설은 제외).\n"
-                + "2. 기존 항목(currentItems)과 같은 건물·위치의 매장이 명칭, 호실(roomNumber), 전화번호(phone)가 달라졌으면 UPDATE를 제안하세요.\n"
-                + "3. 기존 항목이 공식 목록에서 사라지고 다른 매장으로 대체되었으면 UPDATE 또는 ARCHIVE를 제안하세요.\n"
-                + "4. currentItems에 없는 신규 식당/카페/편의점/매점은 CREATE로 제안하고, buildingHint에 호관명(예: '11호관', '29호관')을 적으세요.\n"
-                + "5. 기존 값과 동일한 항목은 제안하지 마세요.";
+                + "2. 출처 우선순위: 최신 입점·폐점·이전·리모델링 공지 > 공식 편의/복지 페이지(/inu/642/subview.do). 게시일(published_at)이나 본문 기준 연도가 더 최신인 출처를 우선하세요.\n"
+                + "3. 기존 항목(currentItems)과 같은 건물·위치의 매장이 명칭, 호실(roomNumber), 전화번호(phone)가 달라졌으면 UPDATE를 제안하세요.\n"
+                + "4. 기존 항목이 공식 목록에서 사라지고 다른 매장으로 대체되었으면 UPDATE 또는 ARCHIVE를 제안하세요.\n"
+                + "5. currentItems에 없는 신규 식당/카페/편의점/매점은 CREATE로 제안하고, buildingHint에 호관명(예: '11호관', '29호관')을 적으세요.\n"
+                + "6. recommendation 판정 규칙:\n"
+                + "   - APPLY_PROPOSED: 최신 공식 출처 간 모순이 없고 변경·신규 근거가 명확한 경우\n"
+                + "   - KEEP_CURRENT: 공식 편의/복지 페이지가 최신 공지보다 구버전이거나 반영 지연일 가능성이 높아 기존 값 유지가 더 타당한 경우\n"
+                + "   - NEEDS_REVIEW: 출처 간 상호·호실·운영상태가 충돌하거나 근거가 불충분해 관리자 직접 확인이 필요한 경우\n"
+                + "7. 기존 값과 완전히 동일하고 충돌도 없는 항목은 제안하지 마세요.";
     }
 
     @Override
@@ -97,6 +107,8 @@ public class CampusMapVerifyHandler implements DataVerifyHandler {
     @Override
     public void applyProposal(Member admin, DataProposal proposal, Map<String, Object> overrideValue) {
         Map<String, Object> merged = mergeValues(proposal.getProposedValueJson(), overrideValue);
+        // recommendation은 검토 보조 메타데이터이므로 캠퍼스맵 도메인 필드/attributes에 섞이지 않도록 제거한다.
+        merged.remove(RECOMMENDATION_FIELD);
         String summary = buildEditSummary(proposal);
         // 실제 승인 관리자는 data_proposal에 기록하고, 캠퍼스맵 이력/편집자 표기는 AI 명의로 통일한다.
         Member aiAuthor = Member.builder()

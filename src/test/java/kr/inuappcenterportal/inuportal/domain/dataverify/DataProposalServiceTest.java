@@ -149,7 +149,7 @@ class DataProposalServiceTest {
                 .domain("CAMPUS_MAP")
                 .actionType(DataProposalAction.UPDATE)
                 .targetEntityId(53L)
-                .proposedValueJson("{\"category\":\"CAFE\",\"name\":\"카페ING 도서관점\",\"locationLabel\":\"6호관 도서관\",\"roomNumber\":\"104호\",\"phone\":\"032-835-1234\"}")
+                .proposedValueJson("{\"category\":\"CAFE\",\"name\":\"카페ING 도서관점\",\"locationLabel\":\"6호관 도서관\",\"roomNumber\":\"104호\",\"phone\":\"032-835-1234\",\"recommendation\":\"APPLY_PROPOSED\"}")
                 .sourceUrl("https://www.inu.ac.kr/inu/642/subview.do")
                 .contentHash("h1")
                 .evidenceQuote("카페ING 도서관점 | 6호관 도서관 104호")
@@ -174,6 +174,7 @@ class DataProposalServiceTest {
         assertEquals("카페ING 도서관점", req.getName());
         assertEquals("104호", req.getRoomNumber());
         assertEquals("032-835-1234", req.getAttributes().get(CampusPlaceAttributeKeys.PHONE));
+        assertFalse(req.getAttributes().containsKey(CampusMapVerifyHandler.RECOMMENDATION_FIELD));
         assertTrue(req.getEditSummary().contains("https://www.inu.ac.kr/inu/642/subview.do"));
     }
 
@@ -419,5 +420,57 @@ class DataProposalServiceTest {
         var results = service.triggerDueTargets(java.time.LocalDateTime.now());
         assertEquals(1, results.size());
         assertEquals("t2", results.get(0).get("targetKey"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void submitTargetSupportsMultiSourceWithLegacyFallback() {
+        CampusMapVerifyHandler handler = new CampusMapVerifyHandler(placeRepository, campusPlaceService, objectMapper);
+        when(placeRepository.findAllByStatusOrderByIdAsc(CampusPlaceStatus.ACTIVE)).thenReturn(List.of());
+        when(agentVerifyClient.buildCallbackUrl()).thenReturn("http://localhost:8080/internal/data-proposals/callback");
+        when(agentVerifyClient.submitVerifyJob(any())).thenReturn(Map.of("status", "ACCEPTED"));
+
+        DataVerificationService service = new DataVerificationService(
+                targetRepository, proposalRepository, agentVerifyClient, objectMapper, List.of(handler)
+        );
+
+        // 다중 출처 설정 시 sourcePathPatternsJson, sourceKeywordsJson, maxPages가 그대로 전달됨
+        DataVerificationTarget multi = DataVerificationTarget.builder()
+                .domain("CAMPUS_MAP")
+                .targetKey("campus_multi")
+                .mode(DataVerifyMode.BOTH)
+                .sourcePathPattern("%/inu/642/subview.do")
+                .sourcePathPatternsJson("[\"%/inu/642/subview.do\",\"%/bbs/ui/%artclView.do%\"]")
+                .sourceKeywordsJson("[\"입점\",\"폐점\"]")
+                .maxPages(12)
+                .build();
+        service.submitTarget(multi, false);
+
+        // 기존 단일 sourcePathPattern만 있는 타깃 하위 호환
+        DataVerificationTarget legacy = DataVerificationTarget.builder()
+                .domain("CAMPUS_MAP")
+                .targetKey("campus_legacy")
+                .mode(DataVerifyMode.BOTH)
+                .sourcePathPattern("%/inu/642/subview.do")
+                .build();
+        service.submitTarget(legacy, false);
+
+        ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
+        verify(agentVerifyClient, times(2)).submitVerifyJob(captor.capture());
+
+        Map<String, Object> multiSource = (Map<String, Object>) captor.getAllValues().get(0).get("source");
+        assertEquals(List.of("%/inu/642/subview.do", "%/bbs/ui/%artclView.do%"), multiSource.get("pathPatterns"));
+        assertEquals(List.of("입점", "폐점"), multiSource.get("keywords"));
+        assertEquals(12, multiSource.get("maxPages"));
+
+        Map<String, Object> legacySource = (Map<String, Object>) captor.getAllValues().get(1).get("source");
+        assertEquals(List.of("%/inu/642/subview.do"), legacySource.get("pathPatterns"));
+        assertNull(legacySource.get("keywords"));
+        assertEquals(5, legacySource.get("maxPages"));
+
+        // itemSchema에 recommendation 필드가 필수 enum으로 포함됨
+        Map<String, Object> schema = handler.itemSchema();
+        List<String> required = (List<String>) schema.get("required");
+        assertTrue(required.contains(CampusMapVerifyHandler.RECOMMENDATION_FIELD));
     }
 }
