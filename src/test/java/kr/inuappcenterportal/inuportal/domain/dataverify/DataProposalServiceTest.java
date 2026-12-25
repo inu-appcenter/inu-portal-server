@@ -1,0 +1,413 @@
+package kr.inuappcenterportal.inuportal.domain.dataverify;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import kr.inuappcenterportal.inuportal.domain.campusmap.dto.req.CampusPlaceCreateRequest;
+import kr.inuappcenterportal.inuportal.domain.campusmap.dto.req.CampusPlaceUpdateRequest;
+import kr.inuappcenterportal.inuportal.domain.campusmap.enums.CampusPlaceCategory;
+import kr.inuappcenterportal.inuportal.domain.campusmap.enums.CampusPlaceStatus;
+import kr.inuappcenterportal.inuportal.domain.campusmap.enums.CampusType;
+import kr.inuappcenterportal.inuportal.domain.campusmap.model.CampusPlace;
+import kr.inuappcenterportal.inuportal.domain.campusmap.model.CampusPlaceAttributeKeys;
+import kr.inuappcenterportal.inuportal.domain.campusmap.repository.CampusPlaceRepository;
+import kr.inuappcenterportal.inuportal.domain.campusmap.service.CampusPlaceService;
+import kr.inuappcenterportal.inuportal.domain.dataverify.client.AgentVerifyClient;
+import kr.inuappcenterportal.inuportal.domain.dataverify.controller.InternalDataProposalController;
+import kr.inuappcenterportal.inuportal.domain.dataverify.dto.VerifyCallbackRequestDto;
+import kr.inuappcenterportal.inuportal.domain.dataverify.enums.DataProposalAction;
+import kr.inuappcenterportal.inuportal.domain.dataverify.enums.DataProposalStatus;
+import kr.inuappcenterportal.inuportal.domain.dataverify.enums.DataVerifyMode;
+import kr.inuappcenterportal.inuportal.domain.dataverify.handler.CampusMapVerifyHandler;
+import kr.inuappcenterportal.inuportal.domain.dataverify.model.DataProposal;
+import kr.inuappcenterportal.inuportal.domain.dataverify.model.DataVerificationTarget;
+import kr.inuappcenterportal.inuportal.domain.dataverify.repository.DataProposalRepository;
+import kr.inuappcenterportal.inuportal.domain.dataverify.repository.DataVerificationTargetRepository;
+import kr.inuappcenterportal.inuportal.domain.dataverify.service.DataVerificationService;
+import kr.inuappcenterportal.inuportal.domain.member.model.Member;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+class DataProposalServiceTest {
+
+    @Mock
+    private DataVerificationTargetRepository targetRepository;
+    @Mock
+    private DataProposalRepository proposalRepository;
+    @Mock
+    private AgentVerifyClient agentVerifyClient;
+    @Mock
+    private CampusPlaceRepository placeRepository;
+    @Mock
+    private CampusPlaceService campusPlaceService;
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Test
+    void internalCallbackRejectsInvalidSecret() {
+        DataVerificationService service = new DataVerificationService(
+                targetRepository, proposalRepository, agentVerifyClient, objectMapper, List.of()
+        );
+        InternalDataProposalController controller = new InternalDataProposalController(service, "secret-123");
+
+        VerifyCallbackRequestDto dto = new VerifyCallbackRequestDto();
+        var unauth = controller.receiveCallback("wrong-secret", dto);
+        assertEquals(HttpStatus.UNAUTHORIZED, unauth.getStatusCode());
+
+        var missing = controller.receiveCallback("", dto);
+        assertEquals(HttpStatus.UNAUTHORIZED, missing.getStatusCode());
+    }
+
+    @Test
+    void handleCallbackIsIdempotentByDedupKey() throws Exception {
+        DataVerificationTarget target = DataVerificationTarget.builder()
+                .domain("CAMPUS_MAP")
+                .targetKey("campus_map_welfare_642")
+                .mode(DataVerifyMode.BOTH)
+                .sourcePathPattern("%/inu/642/subview.do")
+                .build();
+        ReflectionTestUtils.setField(target, "id", 1L);
+
+        when(targetRepository.findByTargetKey("campus_map_welfare_642")).thenReturn(Optional.of(target));
+        when(proposalRepository.existsByDedupKey("dup-key")).thenReturn(true);
+        when(proposalRepository.existsByDedupKey("new-key")).thenReturn(false);
+
+        String json = """
+                {
+                  "jobId": "campus_map_welfare_642__abc123",
+                  "domain": "CAMPUS_MAP",
+                  "status": "COMPLETED",
+                  "latestContentHash": "hash-v2",
+                  "proposals": [
+                    {
+                      "action": "UPDATE",
+                      "targetId": "53",
+                      "dedupKey": "dup-key",
+                      "proposedValue": {"category": "CAFE", "name": "카페ING", "locationLabel": "6호관"},
+                      "evidence": {"sourceUrl": "https://www.inu.ac.kr/inu/642/subview.do", "contentHash": "h", "quote": "카페ING", "quoteVerified": true},
+                      "reason": "중복 테스트",
+                      "confidence": "HIGH"
+                    },
+                    {
+                      "action": "CREATE",
+                      "dedupKey": "new-key",
+                      "proposedValue": {"category": "CAFE", "name": "미유카페_생협", "locationLabel": "29호관 지하1층", "buildingHint": "29호관"},
+                      "evidence": {"sourceUrl": "https://www.inu.ac.kr/inu/642/subview.do", "contentHash": "h", "quote": "미유카페_생협", "quoteVerified": true},
+                      "reason": "신규 매장",
+                      "confidence": "HIGH"
+                    }
+                  ]
+                }
+                """;
+        VerifyCallbackRequestDto dto = objectMapper.readValue(json, VerifyCallbackRequestDto.class);
+
+        DataVerificationService service = new DataVerificationService(
+                targetRepository, proposalRepository, agentVerifyClient, objectMapper, List.of()
+        );
+        Map<String, Object> result = service.handleCallback(dto);
+
+        assertEquals(1, result.get("saved"));
+        assertEquals(1, result.get("duplicates"));
+        assertEquals("hash-v2", target.getLastContentHash());
+        assertNotNull(target.getLastVerifiedAt());
+        verify(proposalRepository, times(1)).save(any(DataProposal.class));
+    }
+
+    @Test
+    void campusMapUpdateAppliesPhoneAttributeAndEditSummary() {
+        CampusPlace existing = CampusPlace.builder()
+                .category(CampusPlaceCategory.CAFE)
+                .campus(CampusType.SONGDO)
+                .subCategory("카페")
+                .name("Café Dream 도서관")
+                .locationLabel("6호관")
+                .latitude(37.375)
+                .longitude(126.633)
+                .currentVersion(1)
+                .status(CampusPlaceStatus.ACTIVE)
+                .build();
+        ReflectionTestUtils.setField(existing, "id", 53L);
+
+        when(placeRepository.findById(53L)).thenReturn(Optional.of(existing));
+
+        DataProposal proposal = DataProposal.builder()
+                .jobId("job-1")
+                .dedupKey("k-update")
+                .domain("CAMPUS_MAP")
+                .actionType(DataProposalAction.UPDATE)
+                .targetEntityId(53L)
+                .proposedValueJson("{\"category\":\"CAFE\",\"name\":\"카페ING 도서관점\",\"locationLabel\":\"6호관 도서관\",\"roomNumber\":\"104호\",\"phone\":\"032-835-1234\"}")
+                .sourceUrl("https://www.inu.ac.kr/inu/642/subview.do")
+                .contentHash("h1")
+                .evidenceQuote("카페ING 도서관점 | 6호관 도서관 104호")
+                .quoteVerified(true)
+                .reason("명칭 및 호실 변경")
+                .status(DataProposalStatus.PENDING)
+                .build();
+        ReflectionTestUtils.setField(proposal, "id", 7L);
+
+        CampusMapVerifyHandler handler = new CampusMapVerifyHandler(placeRepository, campusPlaceService, objectMapper);
+        Member admin = Member.builder().studentId("admin").roles(List.of("ROLE_ADMIN")).build();
+        handler.applyProposal(admin, proposal, null);
+
+        ArgumentCaptor<CampusPlaceUpdateRequest> captor = ArgumentCaptor.forClass(CampusPlaceUpdateRequest.class);
+        verify(campusPlaceService).updatePlace(eq(admin), eq(53L), captor.capture());
+
+        CampusPlaceUpdateRequest req = captor.getValue();
+        assertEquals("카페ING 도서관점", req.getName());
+        assertEquals("104호", req.getRoomNumber());
+        assertEquals("032-835-1234", req.getAttributes().get(CampusPlaceAttributeKeys.PHONE));
+        assertTrue(req.getEditSummary().contains("https://www.inu.ac.kr/inu/642/subview.do"));
+    }
+
+    @Test
+    void campusMapCreateInheritsBuildingCoordinatesAndRejectsUnknownBuilding() {
+        CampusPlace building29 = CampusPlace.builder()
+                .category(CampusPlaceCategory.BUILDING)
+                .campus(CampusType.SONGDO)
+                .name("생명과학기술대학")
+                .locationLabel("29호관")
+                .latitude(37.3761)
+                .longitude(126.6345)
+                .currentVersion(1)
+                .status(CampusPlaceStatus.ACTIVE)
+                .build();
+        when(placeRepository.findAllByStatusOrderByIdAsc(CampusPlaceStatus.ACTIVE))
+                .thenReturn(List.of(building29));
+
+        DataProposal matched = DataProposal.builder()
+                .jobId("job-2")
+                .dedupKey("k-create-1")
+                .domain("CAMPUS_MAP")
+                .actionType(DataProposalAction.CREATE)
+                .proposedValueJson("{\"category\":\"CAFE\",\"name\":\"미유카페_생협\",\"locationLabel\":\"29호관 지하1층\",\"phone\":\"835-4127\",\"buildingHint\":\"29호관\"}")
+                .sourceUrl("https://www.inu.ac.kr/inu/642/subview.do")
+                .contentHash("h2")
+                .evidenceQuote("미유카페_생협 | 29호관 생명과학기술대학 지하1층 | 835-4127")
+                .quoteVerified(true)
+                .reason("신규 매장")
+                .build();
+        ReflectionTestUtils.setField(matched, "id", 8L);
+
+        CampusMapVerifyHandler handler = new CampusMapVerifyHandler(placeRepository, campusPlaceService, objectMapper);
+        Member admin = Member.builder().studentId("admin").roles(List.of("ROLE_ADMIN")).build();
+        handler.applyProposal(admin, matched, null);
+
+        ArgumentCaptor<CampusPlaceCreateRequest> captor = ArgumentCaptor.forClass(CampusPlaceCreateRequest.class);
+        verify(campusPlaceService).createPlace(eq(admin), captor.capture());
+        assertEquals(37.3761, captor.getValue().getLatitude());
+        assertEquals(126.6345, captor.getValue().getLongitude());
+        assertEquals("835-4127", captor.getValue().getAttributes().get(CampusPlaceAttributeKeys.PHONE));
+
+        DataProposal unmatched = DataProposal.builder()
+                .jobId("job-3")
+                .dedupKey("k-create-2")
+                .domain("CAMPUS_MAP")
+                .actionType(DataProposalAction.CREATE)
+                .proposedValueJson("{\"category\":\"CAFE\",\"name\":\"미지카페\",\"locationLabel\":\"999호관\",\"buildingHint\":\"999호관\"}")
+                .sourceUrl("https://www.inu.ac.kr/inu/642/subview.do")
+                .contentHash("h3")
+                .evidenceQuote("미지카페")
+                .quoteVerified(false)
+                .reason("건물 미매칭")
+                .build();
+        ReflectionTestUtils.setField(unmatched, "id", 9L);
+
+        assertThrows(IllegalArgumentException.class, () -> handler.applyProposal(admin, unmatched, null));
+    }
+
+    @Test
+    void rejectAndDoubleApproveAreGuarded() {
+        DataProposal proposal = DataProposal.builder()
+                .jobId("job-4")
+                .dedupKey("k-reject")
+                .domain("CAMPUS_MAP")
+                .actionType(DataProposalAction.UPDATE)
+                .targetEntityId(53L)
+                .sourceUrl("https://www.inu.ac.kr/inu/642/subview.do")
+                .contentHash("h4")
+                .evidenceQuote("원문")
+                .quoteVerified(true)
+                .reason("테스트")
+                .status(DataProposalStatus.PENDING)
+                .build();
+        ReflectionTestUtils.setField(proposal, "id", 10L);
+        when(proposalRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(proposal));
+
+        DataVerificationService service = new DataVerificationService(
+                targetRepository, proposalRepository, agentVerifyClient, objectMapper, List.of()
+        );
+        Member admin = Member.builder().studentId("admin").roles(List.of("ROLE_ADMIN")).build();
+        var rejected = service.rejectProposal(admin, 10L, "오탐");
+
+        assertEquals(DataProposalStatus.REJECTED, rejected.getStatus());
+        assertEquals("오탐", rejected.getReviewNote());
+        assertThrows(IllegalStateException.class, () -> service.approveProposal(admin, 10L, null, "재승인"));
+        verifyNoInteractions(campusPlaceService);
+    }
+
+    @Test
+    void approveProposalAppliesHandlerAndMarksApproved() {
+        DataProposal proposal = DataProposal.builder()
+                .jobId("job-5")
+                .dedupKey("k-approve")
+                .domain("CAMPUS_MAP")
+                .actionType(DataProposalAction.UPDATE)
+                .targetEntityId(53L)
+                .proposedValueJson("{\"category\":\"CAFE\",\"name\":\"카페ING\",\"locationLabel\":\"6호관\"}")
+                .sourceUrl("https://www.inu.ac.kr/inu/642/subview.do")
+                .contentHash("h5")
+                .evidenceQuote("카페ING")
+                .quoteVerified(true)
+                .reason("변경")
+                .status(DataProposalStatus.PENDING)
+                .build();
+        ReflectionTestUtils.setField(proposal, "id", 11L);
+        when(proposalRepository.findByIdForUpdate(11L)).thenReturn(Optional.of(proposal));
+
+        CampusPlace existing = CampusPlace.builder()
+                .category(CampusPlaceCategory.CAFE)
+                .campus(CampusType.SONGDO)
+                .name("Café Dream")
+                .locationLabel("6호관")
+                .latitude(37.375)
+                .longitude(126.633)
+                .currentVersion(1)
+                .status(CampusPlaceStatus.ACTIVE)
+                .build();
+        ReflectionTestUtils.setField(existing, "id", 53L);
+        when(placeRepository.findById(53L)).thenReturn(Optional.of(existing));
+
+        CampusMapVerifyHandler handler = new CampusMapVerifyHandler(placeRepository, campusPlaceService, objectMapper);
+        DataVerificationService service = new DataVerificationService(
+                targetRepository, proposalRepository, agentVerifyClient, objectMapper, List.of(handler)
+        );
+        Member admin = Member.builder().studentId("admin").roles(List.of("ROLE_ADMIN")).build();
+
+        var approved = service.approveProposal(admin, 11L, null, "확인 완료");
+        assertEquals(DataProposalStatus.APPROVED, approved.getStatus());
+        assertEquals("확인 완료", approved.getReviewNote());
+        assertNotNull(approved.getReviewedAt());
+        verify(campusPlaceService).updatePlace(eq(admin), eq(53L), any(CampusPlaceUpdateRequest.class));
+    }
+
+    @Test
+    void handleCallbackDeduplicatesWithinBatchAndRejectsUnsafeUrlAndDomainMismatch() throws Exception {
+        DataVerificationTarget target = DataVerificationTarget.builder()
+                .domain("CAMPUS_MAP")
+                .targetKey("campus_map__custom")
+                .mode(DataVerifyMode.BOTH)
+                .sourcePathPattern("%/inu/642/subview.do")
+                .build();
+        when(targetRepository.findByTargetKey("campus_map__custom")).thenReturn(Optional.of(target));
+        when(proposalRepository.existsByDedupKey("same-in-batch")).thenReturn(false);
+        when(proposalRepository.existsByDedupKey("bad-url-key")).thenReturn(false);
+
+        String json = """
+                {
+                  "jobId": "campus_map__custom__abc123",
+                  "domain": "CAMPUS_MAP",
+                  "status": "COMPLETED",
+                  "latestContentHash": "hash-v3",
+                  "proposals": [
+                    {
+                      "action": "CREATE",
+                      "dedupKey": "same-in-batch",
+                      "proposedValue": {"category": "CAFE", "name": "A", "locationLabel": "1호관"},
+                      "evidence": {"sourceUrl": "https://www.inu.ac.kr/inu/642/subview.do", "contentHash": "h", "quote": "A", "quoteVerified": true},
+                      "reason": "1차",
+                      "confidence": "HIGH"
+                    },
+                    {
+                      "action": "CREATE",
+                      "dedupKey": "same-in-batch",
+                      "proposedValue": {"category": "CAFE", "name": "A", "locationLabel": "1호관"},
+                      "evidence": {"sourceUrl": "https://www.inu.ac.kr/inu/642/subview.do", "contentHash": "h", "quote": "A", "quoteVerified": true},
+                      "reason": "배치 중복",
+                      "confidence": "HIGH"
+                    },
+                    {
+                      "action": "CREATE",
+                      "dedupKey": "bad-url-key",
+                      "proposedValue": {"category": "CAFE", "name": "B", "locationLabel": "1호관"},
+                      "evidence": {"sourceUrl": "javascript:alert(1)", "contentHash": "h", "quote": "B", "quoteVerified": true},
+                      "reason": "위험 URL",
+                      "confidence": "HIGH"
+                    }
+                  ]
+                }
+                """;
+        VerifyCallbackRequestDto dto = objectMapper.readValue(json, VerifyCallbackRequestDto.class);
+        DataVerificationService service = new DataVerificationService(
+                targetRepository, proposalRepository, agentVerifyClient, objectMapper, List.of()
+        );
+        Map<String, Object> result = service.handleCallback(dto);
+        assertEquals(1, result.get("saved"));
+        assertEquals(1, result.get("duplicates"));
+
+        String mismatchJson = """
+                {"jobId": "campus_map__custom__abc123", "domain": "OTHER_DOMAIN", "status": "SKIPPED_UNCHANGED"}
+                """;
+        VerifyCallbackRequestDto mismatchDto = objectMapper.readValue(mismatchJson, VerifyCallbackRequestDto.class);
+        assertThrows(IllegalArgumentException.class, () -> service.handleCallback(mismatchDto));
+    }
+
+    @Test
+    void campusMapHandlerRejectsInvalidCategoryAndCoordinates() {
+        CampusMapVerifyHandler handler = new CampusMapVerifyHandler(placeRepository, campusPlaceService, objectMapper);
+        Member admin = Member.builder().studentId("admin").roles(List.of("ROLE_ADMIN")).build();
+
+        DataProposal badCategory = DataProposal.builder()
+                .jobId("j1").dedupKey("k-bad-cat").domain("CAMPUS_MAP").actionType(DataProposalAction.CREATE)
+                .proposedValueJson("{\"category\":\"INVALID\",\"name\":\"X\",\"locationLabel\":\"1호관\"}")
+                .sourceUrl("https://www.inu.ac.kr/inu/642/subview.do").contentHash("h").evidenceQuote("X").quoteVerified(true).reason("r")
+                .build();
+        assertThrows(IllegalArgumentException.class, () -> handler.applyProposal(admin, badCategory, null));
+
+        DataProposal badCoord = DataProposal.builder()
+                .jobId("j2").dedupKey("k-bad-coord").domain("CAMPUS_MAP").actionType(DataProposalAction.CREATE)
+                .proposedValueJson("{\"category\":\"CAFE\",\"name\":\"X\",\"locationLabel\":\"1호관\"}")
+                .sourceUrl("https://www.inu.ac.kr/inu/642/subview.do").contentHash("h").evidenceQuote("X").quoteVerified(true).reason("r")
+                .build();
+        assertThrows(IllegalArgumentException.class,
+                () -> handler.applyProposal(admin, badCoord, Map.of("latitude", 999.0, "longitude", 126.6)));
+    }
+
+    @Test
+    void triggerDueTargetsIsolatesFailurePerTarget() {
+        DataVerificationTarget t1 = DataVerificationTarget.builder()
+                .domain("CAMPUS_MAP").targetKey("t1").mode(DataVerifyMode.BOTH).sourcePathPattern("%/1").build();
+        DataVerificationTarget t2 = DataVerificationTarget.builder()
+                .domain("CAMPUS_MAP").targetKey("t2").mode(DataVerifyMode.BOTH).sourcePathPattern("%/2").build();
+
+        when(agentVerifyClient.isConfigured()).thenReturn(true);
+        when(agentVerifyClient.buildCallbackUrl()).thenReturn("http://localhost:8080/internal/data-proposals/callback");
+        when(targetRepository.findAllByEnabledTrueOrderByIdAsc()).thenReturn(List.of(t1, t2));
+        when(agentVerifyClient.submitVerifyJob(any()))
+                .thenThrow(new RuntimeException("timeout"))
+                .thenReturn(Map.of("status", "ACCEPTED"));
+
+        CampusMapVerifyHandler handler = new CampusMapVerifyHandler(placeRepository, campusPlaceService, objectMapper);
+        when(placeRepository.findAllByStatusOrderByIdAsc(CampusPlaceStatus.ACTIVE)).thenReturn(List.of());
+
+        DataVerificationService service = new DataVerificationService(
+                targetRepository, proposalRepository, agentVerifyClient, objectMapper, List.of(handler)
+        );
+        var results = service.triggerDueTargets(java.time.LocalDateTime.now());
+        assertEquals(1, results.size());
+        assertEquals("t2", results.get(0).get("targetKey"));
+    }
+}

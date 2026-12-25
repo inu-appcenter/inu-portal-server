@@ -1,0 +1,393 @@
+package kr.inuappcenterportal.inuportal.domain.dataverify.service;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import kr.inuappcenterportal.inuportal.domain.dataverify.client.AgentVerifyClient;
+import kr.inuappcenterportal.inuportal.domain.dataverify.dto.DataProposalResponseDto;
+import kr.inuappcenterportal.inuportal.domain.dataverify.dto.VerifyCallbackRequestDto;
+import kr.inuappcenterportal.inuportal.domain.dataverify.enums.DataProposalAction;
+import kr.inuappcenterportal.inuportal.domain.dataverify.enums.DataProposalConfidence;
+import kr.inuappcenterportal.inuportal.domain.dataverify.enums.DataProposalStatus;
+import kr.inuappcenterportal.inuportal.domain.dataverify.enums.DataVerifyMode;
+import kr.inuappcenterportal.inuportal.domain.dataverify.handler.CampusMapVerifyHandler;
+import kr.inuappcenterportal.inuportal.domain.dataverify.handler.DataVerifyHandler;
+import kr.inuappcenterportal.inuportal.domain.dataverify.model.DataProposal;
+import kr.inuappcenterportal.inuportal.domain.dataverify.model.DataVerificationTarget;
+import kr.inuappcenterportal.inuportal.domain.dataverify.repository.DataProposalRepository;
+import kr.inuappcenterportal.inuportal.domain.dataverify.repository.DataVerificationTargetRepository;
+import kr.inuappcenterportal.inuportal.domain.member.model.Member;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.net.URI;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+@Slf4j
+@Service
+public class DataVerificationService {
+
+    public static final String SEED_CAMPUS_MAP_TARGET_KEY = "campus_map_welfare_642";
+    private static final String SEED_CAMPUS_MAP_PATTERN = "%/inu/642/subview.do";
+    private static final int MAX_JOB_ID_LEN = 128;
+    private static final int MAX_DEDUP_KEY_LEN = 64;
+    private static final int MAX_HASH_LEN = 64;
+    private static final int MAX_URL_LEN = 1024;
+    private static final int MAX_CRAWLED_AT_LEN = 64;
+
+    private final DataVerificationTargetRepository targetRepository;
+    private final DataProposalRepository proposalRepository;
+    private final AgentVerifyClient agentVerifyClient;
+    private final ObjectMapper objectMapper;
+    private final Map<String, DataVerifyHandler> handlers;
+
+    public DataVerificationService(
+            DataVerificationTargetRepository targetRepository,
+            DataProposalRepository proposalRepository,
+            AgentVerifyClient agentVerifyClient,
+            ObjectMapper objectMapper,
+            List<DataVerifyHandler> handlerList
+    ) {
+        this.targetRepository = targetRepository;
+        this.proposalRepository = proposalRepository;
+        this.agentVerifyClient = agentVerifyClient;
+        this.objectMapper = objectMapper;
+        this.handlers = handlerList.stream()
+                .collect(Collectors.toMap(DataVerifyHandler::domain, Function.identity()));
+    }
+
+    @Transactional(readOnly = true)
+    public List<DataVerificationTarget> getTargets() {
+        return targetRepository.findAllByEnabledTrueOrderByIdAsc();
+    }
+
+    @Transactional
+    public DataVerificationTarget seedCampusMapTarget() {
+        return targetRepository.findByTargetKey(SEED_CAMPUS_MAP_TARGET_KEY)
+                .orElseGet(() -> targetRepository.save(DataVerificationTarget.builder()
+                        .domain(CampusMapVerifyHandler.DOMAIN)
+                        .targetKey(SEED_CAMPUS_MAP_TARGET_KEY)
+                        .mode(DataVerifyMode.BOTH)
+                        .sourcePathPattern(SEED_CAMPUS_MAP_PATTERN)
+                        .intervalDays(7)
+                        .enabled(true)
+                        .build()));
+    }
+
+    @Transactional(readOnly = true)
+    public Page<DataProposalResponseDto> getProposals(String domain, DataProposalStatus status, int page, int size) {
+        int safePage = Math.max(page, 0);
+        int safeSize = Math.min(Math.max(size, 1), 50);
+        PageRequest pageable = PageRequest.of(safePage, safeSize);
+        boolean hasDomain = domain != null && !domain.isBlank();
+
+        Page<DataProposal> result;
+        if (hasDomain && status != null) {
+            result = proposalRepository.findByDomainAndStatusOrderByIdDesc(domain.trim(), status, pageable);
+        } else if (hasDomain) {
+            result = proposalRepository.findByDomainOrderByIdDesc(domain.trim(), pageable);
+        } else if (status != null) {
+            result = proposalRepository.findByStatusOrderByIdDesc(status, pageable);
+        } else {
+            result = proposalRepository.findAllByOrderByIdDesc(pageable);
+        }
+        return result.map(p -> DataProposalResponseDto.from(p, objectMapper));
+    }
+
+    // 외부 HTTP 호출 중 DB 커넥션을 점유하지 않도록 @Transactional을 붙이지 않는다.
+    public Map<String, Object> triggerByTargetKey(String targetKey, boolean force) {
+        DataVerificationTarget target = targetRepository.findByTargetKey(targetKey)
+                .orElseThrow(() -> new IllegalArgumentException("점검 타깃을 찾을 수 없습니다: " + targetKey));
+        return submitTarget(target, force);
+    }
+
+    public List<Map<String, Object>> triggerDueTargets(LocalDateTime now) {
+        if (!agentVerifyClient.isConfigured()) {
+            log.debug("data_verify skipped: agent verify client not configured");
+            return List.of();
+        }
+        List<DataVerificationTarget> dueTargets = targetRepository.findAllByEnabledTrueOrderByIdAsc()
+                .stream()
+                .filter(t -> t.isDue(now))
+                .toList();
+
+        List<Map<String, Object>> results = new ArrayList<>();
+        for (DataVerificationTarget target : dueTargets) {
+            try {
+                results.add(submitTarget(target, false));
+            } catch (Exception e) {
+                log.warn("data_verify_submit_failed targetKey={} error={}", target.getTargetKey(), e.getMessage());
+            }
+        }
+        return results;
+    }
+
+    public Map<String, Object> submitTarget(DataVerificationTarget target, boolean force) {
+        DataVerifyHandler handler = requireHandler(target.getDomain());
+        String jobId = buildJobId(target.getTargetKey());
+
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("pathPatterns", List.of(target.getSourcePathPattern()));
+        source.put("maxPages", 5);
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("jobId", jobId);
+        payload.put("domain", target.getDomain());
+        payload.put("mode", target.getMode().name());
+        payload.put("callbackUrl", agentVerifyClient.buildCallbackUrl());
+        payload.put("source", source);
+        payload.put("lastContentHash", force ? null : target.getLastContentHash());
+        payload.put("itemSchema", handler.itemSchema());
+        payload.put("instructions", handler.instructions());
+        payload.put("currentItems", handler.loadCurrentItems());
+        payload.put("idField", "id");
+
+        Map<String, Object> res = agentVerifyClient.submitVerifyJob(payload);
+        log.info("data_verify_submitted targetKey={} jobId={} force={}", target.getTargetKey(), jobId, force);
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("targetKey", target.getTargetKey());
+        out.put("jobId", jobId);
+        out.put("agentResponse", res);
+        return out;
+    }
+
+    @Transactional
+    public Map<String, Object> handleCallback(VerifyCallbackRequestDto callback) {
+        if (callback == null) {
+            throw new IllegalArgumentException("콜백 페이로드가 비어 있습니다.");
+        }
+        String jobId = requireTrimmed(callback.getJobId(), "jobId", MAX_JOB_ID_LEN);
+        String domain = requireTrimmed(callback.getDomain(), "domain", 64);
+        String status = callback.getStatus() != null ? callback.getStatus().trim().toUpperCase() : "";
+
+        DataVerificationTarget target = resolveTargetFromJobId(jobId);
+        if (target != null && !target.getDomain().equals(domain)) {
+            throw new IllegalArgumentException("콜백 domain이 타깃 domain과 일치하지 않습니다.");
+        }
+        LocalDateTime now = LocalDateTime.now();
+
+        if ("FAILED".equals(status)) {
+            log.warn("data_verify_callback_failed jobId={} domain={} detail={}",
+                    jobId, domain, callback.getErrorDetail());
+            return Map.of("ok", true, "saved", 0, "skipped", 0, "status", "FAILED");
+        }
+
+        if ("SKIPPED_UNCHANGED".equals(status)) {
+            if (target != null) {
+                target.markVerified(safeHash(callback.getLatestContentHash()), now);
+            }
+            return Map.of("ok", true, "saved", 0, "skipped", 0, "status", "SKIPPED_UNCHANGED");
+        }
+
+        if (!"COMPLETED".equals(status)) {
+            throw new IllegalArgumentException("지원하지 않는 콜백 status입니다: " + status);
+        }
+
+        int saved = 0;
+        int duplicates = 0;
+        Set<String> seenInBatch = new HashSet<>();
+        List<VerifyCallbackRequestDto.ProposalItem> items = callback.getProposals();
+        if (items != null) {
+            for (VerifyCallbackRequestDto.ProposalItem item : items) {
+                if (item == null) {
+                    continue;
+                }
+                String dedupKey = item.getDedupKey() != null ? item.getDedupKey().trim() : "";
+                if (dedupKey.isEmpty() || dedupKey.length() > MAX_DEDUP_KEY_LEN) {
+                    continue;
+                }
+                if (!seenInBatch.add(dedupKey) || proposalRepository.existsByDedupKey(dedupKey)) {
+                    duplicates++;
+                    continue;
+                }
+                VerifyCallbackRequestDto.EvidenceItem ev = item.getEvidence();
+                if (ev == null || !isSafeHttpUrl(ev.getSourceUrl()) || isBlankOrTooLong(ev.getContentHash(), MAX_HASH_LEN)) {
+                    continue;
+                }
+                DataProposal proposal = DataProposal.builder()
+                        .jobId(jobId)
+                        .targetId(target != null ? target.getId() : null)
+                        .dedupKey(dedupKey)
+                        .domain(domain)
+                        .actionType(parseAction(item.getAction()))
+                        .targetEntityId(parseLongOrNull(item.getTargetId()))
+                        .previousValueJson(toJson(item.getPreviousValue()))
+                        .proposedValueJson(toJson(item.getProposedValue()))
+                        .sourceUrl(ev.getSourceUrl().trim())
+                        .crawledAt(truncate(ev.getCrawledAt(), MAX_CRAWLED_AT_LEN))
+                        .contentHash(ev.getContentHash().trim())
+                        .evidenceQuote(ev.getQuote())
+                        .quoteVerified(ev.getQuoteVerified())
+                        .reason(truncate(item.getReason(), 500))
+                        .confidence(parseConfidence(item.getConfidence()))
+                        .status(DataProposalStatus.PENDING)
+                        .build();
+                proposalRepository.save(proposal);
+                saved++;
+            }
+        }
+
+        if (target != null) {
+            target.markVerified(safeHash(callback.getLatestContentHash()), now);
+        }
+
+        log.info("data_verify_callback_completed jobId={} saved={} duplicates={}", jobId, saved, duplicates);
+        return Map.of("ok", true, "saved", saved, "duplicates", duplicates, "status", "COMPLETED");
+    }
+
+    @Transactional
+    public DataProposalResponseDto approveProposal(
+            Member admin,
+            Long proposalId,
+            Map<String, Object> overrideValue,
+            String reviewNote
+    ) {
+        DataProposal proposal = proposalRepository.findByIdForUpdate(proposalId)
+                .orElseThrow(() -> new IllegalArgumentException("제안을 찾을 수 없습니다: " + proposalId));
+        if (!proposal.isPending()) {
+            throw new IllegalStateException("대기 중(PENDING) 상태의 제안만 승인할 수 있습니다.");
+        }
+
+        DataVerifyHandler handler = requireHandler(proposal.getDomain());
+        handler.applyProposal(admin, proposal, overrideValue);
+
+        proposal.approve(
+                admin != null ? admin.getId() : null,
+                admin != null ? admin.getNickname() : "ADMIN",
+                truncate(reviewNote, 500),
+                LocalDateTime.now()
+        );
+        return DataProposalResponseDto.from(proposal, objectMapper);
+    }
+
+    @Transactional
+    public DataProposalResponseDto rejectProposal(Member admin, Long proposalId, String reviewNote) {
+        DataProposal proposal = proposalRepository.findByIdForUpdate(proposalId)
+                .orElseThrow(() -> new IllegalArgumentException("제안을 찾을 수 없습니다: " + proposalId));
+        proposal.reject(
+                admin != null ? admin.getId() : null,
+                admin != null ? admin.getNickname() : "ADMIN",
+                truncate(reviewNote, 500),
+                LocalDateTime.now()
+        );
+        return DataProposalResponseDto.from(proposal, objectMapper);
+    }
+
+    private DataVerifyHandler requireHandler(String domain) {
+        DataVerifyHandler handler = handlers.get(domain);
+        if (handler == null) {
+            throw new IllegalArgumentException("지원하지 않는 검증 도메인입니다: " + domain);
+        }
+        return handler;
+    }
+
+    private String buildJobId(String targetKey) {
+        String shortId = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        return targetKey + "__" + shortId;
+    }
+
+    private DataVerificationTarget resolveTargetFromJobId(String jobId) {
+        int sep = jobId.lastIndexOf("__");
+        if (sep <= 0) {
+            return null;
+        }
+        String targetKey = jobId.substring(0, sep);
+        return targetRepository.findByTargetKey(targetKey).orElse(null);
+    }
+
+    private String toJson(Object value) {
+        if (value == null) {
+            return null;
+        }
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (Exception e) {
+            throw new IllegalStateException("제안 값 JSON 직렬화에 실패했습니다.", e);
+        }
+    }
+
+    private static boolean isSafeHttpUrl(String raw) {
+        if (raw == null || raw.isBlank() || raw.trim().length() > MAX_URL_LEN) {
+            return false;
+        }
+        try {
+            URI uri = URI.create(raw.trim());
+            String scheme = uri.getScheme();
+            return ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                    && uri.getHost() != null && !uri.getHost().isBlank();
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    private static boolean isBlankOrTooLong(String s, int maxLen) {
+        return s == null || s.isBlank() || s.trim().length() > maxLen;
+    }
+
+    private static String safeHash(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        return trimmed.length() <= 128 ? trimmed : null;
+    }
+
+    private static String requireTrimmed(String raw, String field, int maxLen) {
+        if (raw == null || raw.isBlank()) {
+            throw new IllegalArgumentException(field + " 값은 필수입니다.");
+        }
+        String trimmed = raw.trim();
+        if (trimmed.length() > maxLen) {
+            throw new IllegalArgumentException(field + " 길이가 상한(" + maxLen + ")을 초과했습니다.");
+        }
+        return trimmed;
+    }
+
+    private static DataProposalAction parseAction(String raw) {
+        if (raw == null) {
+            throw new IllegalArgumentException("제안 action이 비어 있습니다.");
+        }
+        return DataProposalAction.valueOf(raw.trim().toUpperCase());
+    }
+
+    private static DataProposalConfidence parseConfidence(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return DataProposalConfidence.MEDIUM;
+        }
+        try {
+            return DataProposalConfidence.valueOf(raw.trim().toUpperCase());
+        } catch (IllegalArgumentException e) {
+            return DataProposalConfidence.MEDIUM;
+        }
+    }
+
+    private static Long parseLongOrNull(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(raw.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private static String truncate(String s, int maxLen) {
+        if (s == null) {
+            return null;
+        }
+        String trimmed = s.trim();
+        return trimmed.length() > maxLen ? trimmed.substring(0, maxLen) : trimmed;
+    }
+}

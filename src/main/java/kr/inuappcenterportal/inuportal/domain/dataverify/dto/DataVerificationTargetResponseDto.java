@@ -1,0 +1,37 @@
+package kr.inuappcenterportal.inuportal.domain.dataverify.dto;
+
+import kr.inuappcenterportal.inuportal.domain.dataverify.enums.DataVerifyMode;
+import kr.inuappcenterportal.inuportal.domain.dataverify.model.DataVerificationTarget;
+import lombok.Builder;
+import lombok.Getter;
+
+import java.time.LocalDateTime;
+
+@Getter
+@Builder
+public class DataVerificationTargetResponseDto {
+
+    private Long id;
+    private String domain;
+    private String targetKey;
+    private DataVerifyMode mode;
+    private String sourcePathPattern;
+    private String lastContentHash;
+    private LocalDateTime lastVerifiedAt;
+    private Integer intervalDays;
+    private Boolean enabled;
+
+    public static DataVerificationTargetResponseDto from(DataVerificationTarget target) {
+        return DataVerificationTargetResponseDto.builder()
+                .id(target.getId())
+                .domain(target.getDomain())
+                .targetKey(target.getTargetKey())
+                .mode(target.getMode())
+                .sourcePathPattern(target.getSourcePathPattern())
+                .lastContentHash(target.getLastContentHash())
+                .lastVerifiedAt(target.getLastVerifiedAt())
+                .intervalDays(target.getIntervalDays())
+                .enabled(target.getEnabled())
+                .build();
+    }
+}
