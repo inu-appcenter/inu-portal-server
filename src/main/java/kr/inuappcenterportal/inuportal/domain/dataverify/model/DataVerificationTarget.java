@@ -46,6 +46,9 @@ public class DataVerificationTarget extends BaseTimeEntity {
     @Column(name = "source_keywords_json", columnDefinition = "TEXT")
     private String sourceKeywordsJson;
 
+    @Column(name = "source_specs_json", columnDefinition = "TEXT")
+    private String sourceSpecsJson;
+
     @Column(name = "max_pages")
     private Integer maxPages;
 
@@ -69,6 +72,7 @@ public class DataVerificationTarget extends BaseTimeEntity {
             String sourcePathPattern,
             String sourcePathPatternsJson,
             String sourceKeywordsJson,
+            String sourceSpecsJson,
             Integer maxPages,
             String lastContentHash,
             LocalDateTime lastVerifiedAt,
@@ -81,6 +85,7 @@ public class DataVerificationTarget extends BaseTimeEntity {
         this.sourcePathPattern = sourcePathPattern;
         this.sourcePathPatternsJson = sourcePathPatternsJson;
         this.sourceKeywordsJson = sourceKeywordsJson;
+        this.sourceSpecsJson = sourceSpecsJson;
         this.maxPages = maxPages != null && maxPages > 0 ? Math.min(maxPages, 20) : 5;
         this.lastContentHash = lastContentHash;
         this.lastVerifiedAt = lastVerifiedAt;

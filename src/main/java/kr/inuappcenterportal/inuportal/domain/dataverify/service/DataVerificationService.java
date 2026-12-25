@@ -40,9 +40,10 @@ public class DataVerificationService {
 
     public static final String SEED_CAMPUS_MAP_TARGET_KEY = "campus_map_welfare_642";
     private static final String SEED_CAMPUS_MAP_PATTERN = "%/inu/642/subview.do";
-    private static final String SEED_CAMPUS_MAP_PATTERNS_JSON =
-            "[\"%/inu/642/subview.do\",\"%/bbs/ui/%artclView.do%\",\"%/bbs/coop/%artclView.do%\"]";
-    private static final int SEED_CAMPUS_MAP_MAX_PAGES = 10;
+    private static final String SEED_CAMPUS_MAP_SPECS_JSON =
+            "[{\"pathPatterns\":[\"%/inu/642/subview.do\"],\"maxPages\":1},"
+            + "{\"pathPatterns\":[\"%/bbs/%artclView.do%\"],\"keywords\":[\"입점\",\"폐점\",\"이전\",\"리모델링\",\"편의시설\",\"복지회관\"],\"maxPages\":3}]";
+    private static final int SEED_CAMPUS_MAP_MAX_PAGES = 4;
     private static final int MAX_JOB_ID_LEN = 128;
     private static final int MAX_DEDUP_KEY_LEN = 64;
     private static final int MAX_HASH_LEN = 64;
@@ -83,7 +84,7 @@ public class DataVerificationService {
                         .targetKey(SEED_CAMPUS_MAP_TARGET_KEY)
                         .mode(DataVerifyMode.BOTH)
                         .sourcePathPattern(SEED_CAMPUS_MAP_PATTERN)
-                        .sourcePathPatternsJson(SEED_CAMPUS_MAP_PATTERNS_JSON)
+                        .sourceSpecsJson(SEED_CAMPUS_MAP_SPECS_JSON)
                         .maxPages(SEED_CAMPUS_MAP_MAX_PAGES)
                         .intervalDays(7)
                         .enabled(true)
@@ -142,28 +143,32 @@ public class DataVerificationService {
         DataVerifyHandler handler = requireHandler(target.getDomain());
         String jobId = buildJobId(target.getTargetKey());
 
-        List<String> pathPatterns = parseStringList(target.getSourcePathPatternsJson());
-        if (pathPatterns.isEmpty() && target.getSourcePathPattern() != null && !target.getSourcePathPattern().isBlank()) {
-            pathPatterns = List.of(target.getSourcePathPattern().trim());
-        }
-        List<String> keywords = parseStringList(target.getSourceKeywordsJson());
-        int maxPages = target.getMaxPages() != null && target.getMaxPages() > 0
-                ? Math.min(target.getMaxPages(), 20)
-                : 5;
-
-        Map<String, Object> source = new LinkedHashMap<>();
-        source.put("pathPatterns", pathPatterns);
-        if (!keywords.isEmpty()) {
-            source.put("keywords", keywords);
-        }
-        source.put("maxPages", maxPages);
-
+        List<Map<String, Object>> sourceSpecs = parseSourceSpecs(target.getSourceSpecsJson());
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("jobId", jobId);
         payload.put("domain", target.getDomain());
         payload.put("mode", target.getMode().name());
         payload.put("callbackUrl", agentVerifyClient.buildCallbackUrl());
-        payload.put("source", source);
+        if (!sourceSpecs.isEmpty()) {
+            payload.put("sources", sourceSpecs);
+        } else {
+            List<String> pathPatterns = parseStringList(target.getSourcePathPatternsJson());
+            if (pathPatterns.isEmpty() && target.getSourcePathPattern() != null && !target.getSourcePathPattern().isBlank()) {
+                pathPatterns = List.of(target.getSourcePathPattern().trim());
+            }
+            List<String> keywords = parseStringList(target.getSourceKeywordsJson());
+            int maxPages = target.getMaxPages() != null && target.getMaxPages() > 0
+                    ? Math.min(target.getMaxPages(), 20)
+                    : 5;
+
+            Map<String, Object> source = new LinkedHashMap<>();
+            source.put("pathPatterns", pathPatterns);
+            if (!keywords.isEmpty()) {
+                source.put("keywords", keywords);
+            }
+            source.put("maxPages", maxPages);
+            payload.put("source", source);
+        }
         payload.put("lastContentHash", force ? null : target.getLastContentHash());
         payload.put("itemSchema", handler.itemSchema());
         payload.put("instructions", handler.instructions());
@@ -322,6 +327,22 @@ public class DataVerificationService {
         }
         String targetKey = jobId.substring(0, sep);
         return targetRepository.findByTargetKey(targetKey).orElse(null);
+    }
+
+    private List<Map<String, Object>> parseSourceSpecs(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            List<Map<String, Object>> parsed = objectMapper.readValue(
+                    json,
+                    new TypeReference<List<Map<String, Object>>>() {}
+            );
+            return parsed != null ? parsed : List.of();
+        } catch (Exception e) {
+            log.warn("data_verify_parse_specs_failed error={}", e.getMessage());
+            return List.of();
+        }
     }
 
     private List<String> parseStringList(String json) {

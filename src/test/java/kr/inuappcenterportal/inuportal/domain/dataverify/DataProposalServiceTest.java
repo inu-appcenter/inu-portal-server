@@ -473,4 +473,37 @@ class DataProposalServiceTest {
         List<String> required = (List<String>) schema.get("required");
         assertTrue(required.contains(CampusMapVerifyHandler.RECOMMENDATION_FIELD));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void submitTargetUsesSourceSpecsJsonAsSources() {
+        CampusMapVerifyHandler handler = new CampusMapVerifyHandler(placeRepository, campusPlaceService, objectMapper);
+        when(placeRepository.findAllByStatusOrderByIdAsc(CampusPlaceStatus.ACTIVE)).thenReturn(List.of());
+        when(agentVerifyClient.buildCallbackUrl()).thenReturn("http://localhost:8080/internal/data-proposals/callback");
+        when(agentVerifyClient.submitVerifyJob(any())).thenReturn(Map.of("status", "ACCEPTED"));
+
+        DataVerificationService service = new DataVerificationService(
+                targetRepository, proposalRepository, agentVerifyClient, objectMapper, List.of(handler)
+        );
+
+        DataVerificationTarget target = DataVerificationTarget.builder()
+                .domain("CAMPUS_MAP")
+                .targetKey("campus_specs")
+                .mode(DataVerifyMode.BOTH)
+                .sourcePathPattern("%/inu/642/subview.do")
+                .sourceSpecsJson("[{\"pathPatterns\":[\"%/inu/642/subview.do\"],\"maxPages\":1},{\"pathPatterns\":[\"%/bbs/%artclView.do%\"],\"keywords\":[\"입점\",\"폐점\"],\"maxPages\":3}]")
+                .build();
+        service.submitTarget(target, false);
+
+        ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
+        verify(agentVerifyClient).submitVerifyJob(captor.capture());
+
+        Map<String, Object> sent = captor.getValue();
+        assertNull(sent.get("source"));
+        List<Map<String, Object>> sources = (List<Map<String, Object>>) sent.get("sources");
+        assertEquals(2, sources.size());
+        assertEquals(1, sources.get(0).get("maxPages"));
+        assertEquals(List.of("입점", "폐점"), sources.get(1).get("keywords"));
+        assertEquals(3, sources.get(1).get("maxPages"));
+    }
 }
