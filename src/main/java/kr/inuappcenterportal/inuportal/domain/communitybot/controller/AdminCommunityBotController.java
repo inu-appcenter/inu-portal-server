@@ -3,6 +3,7 @@ package kr.inuappcenterportal.inuportal.domain.communitybot.controller;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import kr.inuappcenterportal.inuportal.domain.communitybot.client.AgentCommunityBotClient;
 import kr.inuappcenterportal.inuportal.domain.communitybot.dto.CommunityBotDtos.BotActivityResponse;
 import kr.inuappcenterportal.inuportal.domain.communitybot.dto.CommunityBotDtos.BotAdminResponse;
 import kr.inuappcenterportal.inuportal.domain.communitybot.dto.CommunityBotDtos.CreateRequest;
@@ -22,9 +23,11 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequiredArgsConstructor
@@ -33,6 +36,7 @@ import java.util.List;
 public class AdminCommunityBotController {
 
     private final CommunityBotService communityBotService;
+    private final AgentCommunityBotClient agentCommunityBotClient;
 
     @Operation(summary = "커뮤니티 봇 목록 및 활동 집계 조회")
     @GetMapping("")
@@ -51,6 +55,22 @@ public class AdminCommunityBotController {
     @PostMapping("/seed-defaults")
     public ResponseEntity<ResponseDto<List<BotAdminResponse>>> seedDefaultBots() {
         return ResponseEntity.ok(ResponseDto.of(communityBotService.seedDefaultBots(), "기본 6종 페르소나 생성 성공"));
+    }
+
+    @Operation(summary = "커뮤니티 봇 게시글 1건 즉시 실행")
+    @PostMapping("/trigger-post")
+    public ResponseEntity<ResponseDto<Map<String, Object>>> triggerPost(
+            @RequestParam(defaultValue = "false") boolean dryRun
+    ) {
+        return ResponseEntity.ok(ResponseDto.of(agentCommunityBotClient.triggerPost(dryRun), "게시글 생성 실행 완료"));
+    }
+
+    @Operation(summary = "커뮤니티 봇 댓글 1건 즉시 실행")
+    @PostMapping("/trigger-reply")
+    public ResponseEntity<ResponseDto<Map<String, Object>>> triggerReply(
+            @RequestParam(defaultValue = "false") boolean dryRun
+    ) {
+        return ResponseEntity.ok(ResponseDto.of(agentCommunityBotClient.triggerReply(dryRun), "댓글 생성 실행 완료"));
     }
 
     @Operation(summary = "커뮤니티 봇 설정 수정")
