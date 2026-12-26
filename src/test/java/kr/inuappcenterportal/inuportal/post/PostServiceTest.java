@@ -229,7 +229,7 @@ public class PostServiceTest {
                 ()->assertEquals(dto.getCategory(),"category"),
                 ()->assertEquals(dto.getTitle(),"title"),
                 ()->assertEquals(dto.getContent(),"content"),
-                ()->assertEquals(dto.getWriter(),"횃불이"),
+                ()->assertEquals(dto.getWriter(),"익명"),
                 ()->assertEquals(dto.getHasAuthority(),false),
                 ()->assertEquals(dto.getIsScraped(),false),
                 ()->assertEquals(dto.getIsLiked(),false)

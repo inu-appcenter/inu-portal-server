@@ -71,4 +71,15 @@ public interface PostRepository extends JpaRepository<Post,Long> {
     int transferMember(@Param("sourceMember") Member sourceMember, @Param("targetMember") Member targetMember);
 
     boolean existsByMember(Member member);
+
+    @Query("SELECT COUNT(p) FROM Post p WHERE p.member = :member AND p.isDeleted = false")
+    long countActiveByMember(@Param("member") Member member);
+
+    @Query("SELECT COUNT(p) FROM Post p WHERE p.member = :member AND p.isDeleted = false AND p.createDate >= :since")
+    long countActiveByMemberSince(@Param("member") Member member, @Param("since") java.time.LocalDateTime since);
+
+    @Query("SELECT p FROM Post p LEFT JOIN FETCH p.member m WHERE p.isDeleted = false AND p.createDate >= :since AND p.replyCount <= :maxReplies ORDER BY p.createDate DESC")
+    List<Post> findReplyCandidates(@Param("since") java.time.LocalDateTime since, @Param("maxReplies") long maxReplies, Pageable pageable);
+
+    List<Post> findByMemberAndIsDeletedFalseOrderByIdDesc(Member member, Pageable pageable);
 }

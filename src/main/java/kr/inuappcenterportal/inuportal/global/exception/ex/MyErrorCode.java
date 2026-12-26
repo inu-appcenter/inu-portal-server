@@ -199,6 +199,9 @@ public enum MyErrorCode {
     CANNOT_LIKE_MY_COURSE_REVIEW(HttpStatus.BAD_REQUEST, "본인이 작성한 강의평에는 추천할 수 없습니다."),
     COURSE_REVIEW_ALREADY_REPORTED(HttpStatus.CONFLICT, "이미 신고한 강의평입니다."),
     BUS_ARRIVAL_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "실시간 버스 도착 정보를 불러올 수 없습니다. 잠시 후 다시 시도해 주세요."),
+    COMMUNITY_BOT_NOT_FOUND(HttpStatus.NOT_FOUND, "존재하지 않는 커뮤니티 봇입니다."),
+    COMMUNITY_BOT_DISABLED(HttpStatus.CONFLICT, "비활성화된 커뮤니티 봇입니다."),
+    DUPLICATE_COMMUNITY_BOT_CODE(HttpStatus.BAD_REQUEST, "이미 존재하는 봇 코드입니다."),
     ;
 
 
