@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -17,6 +18,7 @@ import java.util.List;
  */
 @Slf4j
 @Component
+@Profile("!test")
 @RequiredArgsConstructor
 public class CampusPlaceSchemaMigration implements ApplicationRunner {
 
@@ -39,6 +41,7 @@ public class CampusPlaceSchemaMigration implements ApplicationRunner {
             }
             String dataType = types.get(0);
             if ("enum".equalsIgnoreCase(dataType)) {
+                jdbcTemplate.execute("SET SESSION lock_wait_timeout = 5");
                 jdbcTemplate.execute("ALTER TABLE campus_place MODIFY COLUMN campus VARCHAR(20) NULL");
                 log.info("campus_place_schema_migration altered column=campus from=enum to=VARCHAR(20)");
             }
