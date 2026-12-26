@@ -113,7 +113,7 @@ public class DataVerificationTarget extends BaseTimeEntity {
         this.mode = mode != null ? mode : DataVerifyMode.BOTH;
         this.strategy = (strategy != null && !strategy.isBlank()) ? strategy.trim().toUpperCase() : "CORPUS_SOURCE";
         this.rotationCursor = rotationCursor != null && rotationCursor >= 0 ? rotationCursor : 0L;
-        this.batchSize = batchSize != null && batchSize > 0 ? Math.min(batchSize, 20) : 12;
+        this.batchSize = batchSize != null && batchSize > 0 ? Math.min(batchSize, 100) : 100;
         this.sourcePathPattern = sourcePathPattern;
         this.sourcePathPatternsJson = sourcePathPatternsJson;
         this.sourceKeywordsJson = sourceKeywordsJson;
@@ -185,8 +185,8 @@ public class DataVerificationTarget extends BaseTimeEntity {
             this.rotationCursor = rotationCursor;
         }
         if (batchSize != null) {
-            if (batchSize < 1 || batchSize > 20) {
-                throw new IllegalArgumentException("batchSize는 1~20 범위여야 합니다.");
+            if (batchSize < 1 || batchSize > 100) {
+                throw new IllegalArgumentException("batchSize는 1~100 범위여야 합니다.");
             }
             this.batchSize = batchSize;
         }

@@ -15,7 +15,7 @@ public class DataVerificationTargetUpdateRequestDto {
     private Long rotationCursor;
 
     @Min(1)
-    @Max(20)
+    @Max(100)
     private Integer batchSize;
 
     private String sourceSpecsJson;

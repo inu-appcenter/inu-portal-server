@@ -87,13 +87,13 @@ public class DataVerificationService {
                         .mode(DataVerifyMode.BOTH)
                         .strategy("ENTITY_DRIVEN")
                         .rotationCursor(0L)
-                        .batchSize(12)
+                        .batchSize(100)
                         .sourcePathPattern(SEED_CAMPUS_MAP_PATTERN)
                         .sourceSpecsJson(SEED_CAMPUS_MAP_SPECS_JSON)
                         .maxPages(SEED_CAMPUS_MAP_MAX_PAGES)
                         .deepVerifyEnabled(true)
                         .deepVerifyMaxItems(3)
-                        .intervalDays(1)
+                        .intervalDays(7)
                         .enabled(true)
                         .build()));
     }
@@ -209,8 +209,8 @@ public class DataVerificationService {
         Long nextCursor = null;
         if (target.isEntityDriven()) {
             int batchSize = (target.getBatchSize() != null && target.getBatchSize() > 0)
-                    ? Math.min(target.getBatchSize(), 20)
-                    : 12;
+                    ? Math.min(target.getBatchSize(), 100)
+                    : 100;
             long cursor = target.getRotationCursor() != null ? target.getRotationCursor() : 0L;
             List<Map<String, Object>> allItems = handler.loadCurrentItems();
             List<Map<String, Object>> batch = sliceRotationBatch(allItems, cursor, batchSize);
@@ -221,8 +221,8 @@ public class DataVerificationService {
             Map<String, Object> deepVerify = new LinkedHashMap<>();
             deepVerify.put("enabled", true);
             deepVerify.put("maxItems", Math.max(1, Math.min(batch.size(), batchSize)));
-            deepVerify.put("maxTurnsPerItem", 3);
-            deepVerify.put("timeoutPerItemSeconds", 20.0);
+            deepVerify.put("maxTurnsPerItem", 5);
+            deepVerify.put("timeoutPerItemSeconds", 30.0);
             deepVerify.put("includeUnmentionedCurrentItems", true);
             deepVerify.put("allowBrowserFallback", false);
             payload.put("deepVerify", deepVerify);
