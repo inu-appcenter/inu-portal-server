@@ -219,14 +219,13 @@ public class PostService {
             writer="(알수없음)";
             fireId =13;
         }
+        else if (Boolean.TRUE.equals(post.getAnonymous())) {
+            writer = "익명";
+            fireId = -1L;
+        }
         else{
             fireId = post.getMember().getFireId();
-            if (post.getAnonymous()) {
-                writer = "횃불이";
-            }
-            else{
-                writer = post.getMember().getNickname();
-            }
+            writer = post.getMember().getNickname();
         }
         return  PostResponseDto.of(post,writer,fireId,isLiked,isScraped,hasAuthority,replyService.getReplies(postId,member),replyService.getBestReplies(postId,member));
     }
@@ -386,8 +385,8 @@ public class PostService {
             writer="(알수없음)";
         }
         else{
-            if (post.getAnonymous()) {
-                writer = "횃불이";
+            if (Boolean.TRUE.equals(post.getAnonymous())) {
+                writer = "익명";
             }
             else{
                 writer = memberRepository.findById(post.getMember().getId()).get().getNickname();

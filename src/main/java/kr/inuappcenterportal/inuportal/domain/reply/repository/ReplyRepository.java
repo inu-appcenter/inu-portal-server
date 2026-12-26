@@ -39,4 +39,16 @@ public interface ReplyRepository extends JpaRepository<Reply,Long> {
     int transferMember(@org.springframework.data.repository.query.Param("sourceMember") Member sourceMember, @org.springframework.data.repository.query.Param("targetMember") Member targetMember);
 
     boolean existsByMember(Member member);
+
+    @Query("SELECT COUNT(r) FROM Reply r WHERE r.member = :member AND r.isDeleted = false")
+    long countActiveByMember(@org.springframework.data.repository.query.Param("member") Member member);
+
+    @Query("SELECT COUNT(r) FROM Reply r WHERE r.member = :member AND r.isDeleted = false AND r.createDate >= :since")
+    long countActiveByMemberSince(@org.springframework.data.repository.query.Param("member") Member member, @org.springframework.data.repository.query.Param("since") java.time.LocalDateTime since);
+
+    @Query("SELECT COUNT(r) FROM Reply r JOIN r.member m WHERE r.post = :post AND r.isDeleted = false AND m.memberType = kr.inuappcenterportal.inuportal.domain.member.enums.MemberType.BOT")
+    long countBotRepliesByPost(@org.springframework.data.repository.query.Param("post") Post post);
+
+    @Query("SELECT r FROM Reply r JOIN FETCH r.post p WHERE r.member = :member AND r.isDeleted = false ORDER BY r.id DESC")
+    List<Reply> findRecentByMember(@org.springframework.data.repository.query.Param("member") Member member, org.springframework.data.domain.Pageable pageable);
 }
