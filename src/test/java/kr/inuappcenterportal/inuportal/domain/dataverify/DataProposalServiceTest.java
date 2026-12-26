@@ -509,14 +509,21 @@ class DataProposalServiceTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void seedCampusMapTargetUsesSearchQueriesSpec() {
+    void seedCampusMapTargetUsesEntityDrivenRotation() {
         when(targetRepository.findByTargetKey(DataVerificationService.SEED_CAMPUS_MAP_TARGET_KEY))
                 .thenReturn(Optional.empty());
         when(targetRepository.save(any(DataVerificationTarget.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
 
+        CampusPlace p1 = CampusPlace.builder().category(CampusPlaceCategory.BUILDING).campus(CampusType.SONGDO).name("1호관").locationLabel("1호관").latitude(37.37).longitude(126.63).build();
+        CampusPlace p2 = CampusPlace.builder().category(CampusPlaceCategory.CAFE).campus(CampusType.SONGDO).name("카페").locationLabel("11호관").latitude(37.37).longitude(126.63).build();
+        CampusPlace p3 = CampusPlace.builder().category(CampusPlaceCategory.RESTROOM).campus(CampusType.SONGDO).name("휴게실").locationLabel("7호관").latitude(37.37).longitude(126.63).build();
+        ReflectionTestUtils.setField(p1, "id", 10L);
+        ReflectionTestUtils.setField(p2, "id", 20L);
+        ReflectionTestUtils.setField(p3, "id", 30L);
+
         CampusMapVerifyHandler handler = new CampusMapVerifyHandler(placeRepository, campusPlaceService, objectMapper);
-        when(placeRepository.findAllByStatusOrderByIdAsc(CampusPlaceStatus.ACTIVE)).thenReturn(List.of());
+        when(placeRepository.findAllByStatusOrderByIdAsc(CampusPlaceStatus.ACTIVE)).thenReturn(List.of(p1, p2, p3));
         when(agentVerifyClient.buildCallbackUrl()).thenReturn("https://portal.inuappcenter.kr/internal/data-proposals/callback");
         ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
         when(agentVerifyClient.submitVerifyJob(payloadCaptor.capture())).thenReturn(Map.of("status", "ACCEPTED"));
@@ -525,25 +532,29 @@ class DataProposalServiceTest {
                 targetRepository, proposalRepository, agentVerifyClient, objectMapper, List.of(handler)
         );
         DataVerificationTarget seeded = service.seedCampusMapTarget();
+        seeded.updateConfig("ENTITY_DRIVEN", 0L, 2, null, null, 1, true, true, 2);
         service.submitTarget(seeded, false);
 
         Map<String, Object> sent = payloadCaptor.getValue();
-        List<Map<String, Object>> sources = (List<Map<String, Object>>) sent.get("sources");
-        assertEquals(2, sources.size());
-        assertEquals(1, sources.get(0).get("maxPages"));
-        assertNotNull(sources.get(1).get("searchQueries"));
-        assertEquals(0.35, ((Number) sources.get(1).get("minScore")).doubleValue(), 0.0001);
-        assertEquals(180, sources.get(1).get("maxAgeDays"));
-        assertEquals(4, sources.get(1).get("maxPages"));
+        assertEquals("ENTITY_DRIVEN", sent.get("strategy"));
+        assertNull(sent.get("sources"));
+        assertNull(sent.get("source"));
+        List<Map<String, Object>> items = (List<Map<String, Object>>) sent.get("currentItems");
+        assertEquals(2, items.size());
+        assertEquals(20L, seeded.getRotationCursor());
 
         Map<String, Object> deepVerify = (Map<String, Object>) sent.get("deepVerify");
         assertNotNull(deepVerify);
         assertEquals(Boolean.TRUE, deepVerify.get("enabled"));
-        assertEquals(3, deepVerify.get("maxItems"));
-        assertEquals(3, deepVerify.get("maxTurnsPerItem"));
-        assertEquals(20.0, deepVerify.get("timeoutPerItemSeconds"));
-        assertEquals(Boolean.TRUE, deepVerify.get("includeUnmentionedCurrentItems"));
-        assertEquals(Boolean.FALSE, deepVerify.get("allowBrowserFallback"));
+        assertEquals(2, deepVerify.get("maxItems"));
+
+        // 다음 호출 시 커서(20) 이후의 p3(30)만 전송하고, 끝 도달 후 0으로 리셋된다.
+        service.submitTarget(seeded, false);
+        Map<String, Object> secondSent = payloadCaptor.getValue();
+        List<Map<String, Object>> secondItems = (List<Map<String, Object>>) secondSent.get("currentItems");
+        assertEquals(1, secondItems.size());
+        assertEquals(30L, ((Number) secondItems.get(0).get("id")).longValue());
+        assertEquals(0L, seeded.getRotationCursor());
     }
 
     @Test

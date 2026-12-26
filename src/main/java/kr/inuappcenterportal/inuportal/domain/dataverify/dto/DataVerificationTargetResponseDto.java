@@ -15,6 +15,9 @@ public class DataVerificationTargetResponseDto {
     private String domain;
     private String targetKey;
     private DataVerifyMode mode;
+    private String strategy;
+    private Long rotationCursor;
+    private Integer batchSize;
     private String sourcePathPattern;
     private String sourcePathPatternsJson;
     private String sourceKeywordsJson;
@@ -36,6 +39,9 @@ public class DataVerificationTargetResponseDto {
                 .domain(target.getDomain())
                 .targetKey(target.getTargetKey())
                 .mode(target.getMode())
+                .strategy(target.getStrategy() != null ? target.getStrategy() : "CORPUS_SOURCE")
+                .rotationCursor(target.getRotationCursor() != null ? target.getRotationCursor() : 0L)
+                .batchSize(target.getBatchSize() != null ? target.getBatchSize() : 12)
                 .sourcePathPattern(target.getSourcePathPattern())
                 .sourcePathPatternsJson(target.getSourcePathPatternsJson())
                 .sourceKeywordsJson(target.getSourceKeywordsJson())

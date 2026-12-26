@@ -9,6 +9,15 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 public class DataVerificationTargetUpdateRequestDto {
 
+    private String strategy;
+
+    @Min(0)
+    private Long rotationCursor;
+
+    @Min(1)
+    @Max(20)
+    private Integer batchSize;
+
     private String sourceSpecsJson;
 
     @Min(1)
