@@ -7,7 +7,9 @@ import kr.inuappcenterportal.inuportal.domain.dataverify.dto.DataProposalApprove
 import kr.inuappcenterportal.inuportal.domain.dataverify.dto.DataProposalRejectRequestDto;
 import kr.inuappcenterportal.inuportal.domain.dataverify.dto.DataProposalResponseDto;
 import kr.inuappcenterportal.inuportal.domain.dataverify.dto.DataVerificationTargetResponseDto;
+import kr.inuappcenterportal.inuportal.domain.dataverify.dto.DataVerificationTargetUpdateRequestDto;
 import kr.inuappcenterportal.inuportal.domain.dataverify.dto.DataVerifyTriggerRequestDto;
+import kr.inuappcenterportal.inuportal.domain.dataverify.enums.DataProposalConfidence;
 import kr.inuappcenterportal.inuportal.domain.dataverify.enums.DataProposalStatus;
 import kr.inuappcenterportal.inuportal.domain.dataverify.service.DataVerificationService;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
@@ -19,6 +21,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -42,11 +45,14 @@ public class AdminDataProposalController {
     public ResponseEntity<ResponseDto<Page<DataProposalResponseDto>>> getProposals(
             @RequestParam(required = false) String domain,
             @RequestParam(required = false) DataProposalStatus status,
+            @RequestParam(required = false) Boolean quoteVerified,
+            @RequestParam(required = false) Boolean deepVerified,
+            @RequestParam(required = false) DataProposalConfidence confidence,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
         return ResponseEntity.ok(ResponseDto.of(
-                dataVerificationService.getProposals(domain, status, page, size),
+                dataVerificationService.getProposals(domain, status, quoteVerified, deepVerified, confidence, page, size),
                 "데이터 검증 제안 목록 조회 성공"
         ));
     }
@@ -99,6 +105,18 @@ public class AdminDataProposalController {
                         DataVerificationTargetResponseDto.from(dataVerificationService.seedCampusMapTarget()),
                         "캠퍼스맵 점검 타깃 등록 성공"
                 ));
+    }
+
+    @Operation(summary = "점검 타깃 설정 수정")
+    @PatchMapping("/data-verify/targets/{targetKey}")
+    public ResponseEntity<ResponseDto<DataVerificationTargetResponseDto>> updateTarget(
+            @PathVariable String targetKey,
+            @Valid @RequestBody DataVerificationTargetUpdateRequestDto request
+    ) {
+        return ResponseEntity.ok(ResponseDto.of(
+                DataVerificationTargetResponseDto.from(dataVerificationService.updateTarget(targetKey, request)),
+                "점검 타깃 설정 수정 성공"
+        ));
     }
 
     @Operation(summary = "점검 타깃 수동 1회 실행")

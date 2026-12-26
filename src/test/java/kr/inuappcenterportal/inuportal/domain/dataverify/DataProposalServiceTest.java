@@ -597,4 +597,114 @@ class DataProposalServiceTest {
         assertEquals("COMPLETED", dto.getStatus());
         assertEquals(1, dto.getProposals().size());
     }
+
+    @Test
+    void handleCallbackPersistsDeepVerifyMetadataAndRunStatus() throws Exception {
+        DataVerificationTarget target = DataVerificationTarget.builder()
+                .domain("CAMPUS_MAP")
+                .targetKey("campus_map_welfare_642")
+                .mode(DataVerifyMode.BOTH)
+                .sourcePathPattern("%/inu/642/subview.do")
+                .build();
+        when(targetRepository.findByTargetKey("campus_map_welfare_642")).thenReturn(Optional.of(target));
+        when(proposalRepository.existsByDedupKey("deep-meta-1")).thenReturn(false);
+
+        ArgumentCaptor<DataProposal> savedCaptor = ArgumentCaptor.forClass(DataProposal.class);
+        String json = """
+                {
+                  "jobId": "campus_map_welfare_642__meta",
+                  "domain": "CAMPUS_MAP",
+                  "status": "COMPLETED",
+                  "latestContentHash": "hash-meta",
+                  "proposals": [
+                    {
+                      "action": "UPDATE",
+                      "targetId": "61",
+                      "dedupKey": "deep-meta-1",
+                      "deepVerified": true,
+                      "deepTraceSteps": 2,
+                      "deepTrace": ["검색: 쿱스켓 (1건)", "조회: https://trade.inu.ac.kr/inu/642/subview.do", "판정: UPDATE"],
+                      "proposedValue": {"category": "CONVENIENCE_STORE", "name": "쿱스켓", "locationLabel": "11호관"},
+                      "evidence": {"sourceUrl": "https://trade.inu.ac.kr/inu/642/subview.do", "contentHash": "h", "quote": "쿱스켓", "quoteVerified": true},
+                      "reason": "상호 변경 확인",
+                      "uncertaintyNote": "운영시간은 별도 확인 필요",
+                      "confidence": "HIGH"
+                    }
+                  ]
+                }
+                """;
+        VerifyCallbackRequestDto dto = objectMapper.readValue(json, VerifyCallbackRequestDto.class);
+        DataVerificationService service = new DataVerificationService(
+                targetRepository, proposalRepository, agentVerifyClient, objectMapper, List.of()
+        );
+        service.handleCallback(dto);
+
+        verify(proposalRepository).save(savedCaptor.capture());
+        DataProposal saved = savedCaptor.getValue();
+        assertEquals(Boolean.TRUE, saved.getDeepVerified());
+        assertEquals(2, saved.getDeepTraceSteps());
+        assertEquals("운영시간은 별도 확인 필요", saved.getUncertaintyNote());
+        assertNotNull(saved.getDeepTraceJson());
+        assertEquals("COMPLETED", target.getLastRunStatus());
+        assertNotNull(target.getLastRunAt());
+    }
+
+    @Test
+    void handleFailedCallbackRecordsFailureOnTarget() throws Exception {
+        DataVerificationTarget target = DataVerificationTarget.builder()
+                .domain("CAMPUS_MAP")
+                .targetKey("campus_map_welfare_642")
+                .mode(DataVerifyMode.BOTH)
+                .sourcePathPattern("%/inu/642/subview.do")
+                .build();
+        when(targetRepository.findByTargetKey("campus_map_welfare_642")).thenReturn(Optional.of(target));
+
+        String json = """
+                {
+                  "jobId": "campus_map_welfare_642__fail",
+                  "domain": "CAMPUS_MAP",
+                  "status": "FAILED",
+                  "errorDetail": "타임아웃 초과"
+                }
+                """;
+        VerifyCallbackRequestDto dto = objectMapper.readValue(json, VerifyCallbackRequestDto.class);
+        DataVerificationService service = new DataVerificationService(
+                targetRepository, proposalRepository, agentVerifyClient, objectMapper, List.of()
+        );
+        service.handleCallback(dto);
+
+        assertEquals("FAILED", target.getLastRunStatus());
+        assertEquals("타임아웃 초과", target.getLastErrorDetail());
+        assertNotNull(target.getLastRunAt());
+    }
+
+    @Test
+    void updateTargetValidatesJsonAndUpdatesConfig() {
+        DataVerificationTarget target = DataVerificationTarget.builder()
+                .domain("CAMPUS_MAP")
+                .targetKey("campus_map_welfare_642")
+                .mode(DataVerifyMode.BOTH)
+                .sourcePathPattern("%/inu/642/subview.do")
+                .build();
+        when(targetRepository.findByTargetKey("campus_map_welfare_642")).thenReturn(Optional.of(target));
+
+        DataVerificationService service = new DataVerificationService(
+                targetRepository, proposalRepository, agentVerifyClient, objectMapper, List.of()
+        );
+
+        var badReq = new kr.inuappcenterportal.inuportal.domain.dataverify.dto.DataVerificationTargetUpdateRequestDto();
+        ReflectionTestUtils.setField(badReq, "sourceSpecsJson", "{not-an-array}");
+        assertThrows(IllegalArgumentException.class, () -> service.updateTarget("campus_map_welfare_642", badReq));
+
+        var okReq = new kr.inuappcenterportal.inuportal.domain.dataverify.dto.DataVerificationTargetUpdateRequestDto();
+        ReflectionTestUtils.setField(okReq, "sourceSpecsJson", "[{\"searchQueries\":[\"복지회관\"],\"minScore\":0.35,\"maxPages\":3}]");
+        ReflectionTestUtils.setField(okReq, "deepVerifyEnabled", true);
+        ReflectionTestUtils.setField(okReq, "deepVerifyMaxItems", 4);
+        ReflectionTestUtils.setField(okReq, "intervalDays", 3);
+
+        var updated = service.updateTarget("campus_map_welfare_642", okReq);
+        assertEquals(Boolean.TRUE, updated.getDeepVerifyEnabled());
+        assertEquals(4, updated.getDeepVerifyMaxItems());
+        assertEquals(3, updated.getIntervalDays());
+    }
 }

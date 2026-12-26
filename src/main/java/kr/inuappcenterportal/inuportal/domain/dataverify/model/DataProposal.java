@@ -79,6 +79,18 @@ public class DataProposal extends BaseTimeEntity {
     @Column(nullable = false, length = 500)
     private String reason;
 
+    @Column(name = "uncertainty_note", length = 500)
+    private String uncertaintyNote;
+
+    @Column(name = "deep_verified")
+    private Boolean deepVerified;
+
+    @Column(name = "deep_trace_steps")
+    private Integer deepTraceSteps;
+
+    @Column(name = "deep_trace_json", columnDefinition = "TEXT")
+    private String deepTraceJson;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private DataProposalConfidence confidence;
@@ -118,6 +130,10 @@ public class DataProposal extends BaseTimeEntity {
             String evidenceQuote,
             Boolean quoteVerified,
             String reason,
+            String uncertaintyNote,
+            Boolean deepVerified,
+            Integer deepTraceSteps,
+            String deepTraceJson,
             DataProposalConfidence confidence,
             DataProposalStatus status
     ) {
@@ -135,6 +151,10 @@ public class DataProposal extends BaseTimeEntity {
         this.evidenceQuote = evidenceQuote != null ? evidenceQuote : "";
         this.quoteVerified = Boolean.TRUE.equals(quoteVerified);
         this.reason = reason != null ? reason : "";
+        this.uncertaintyNote = uncertaintyNote;
+        this.deepVerified = Boolean.TRUE.equals(deepVerified);
+        this.deepTraceSteps = deepTraceSteps != null && deepTraceSteps > 0 ? deepTraceSteps : 0;
+        this.deepTraceJson = deepTraceJson;
         this.confidence = confidence != null ? confidence : DataProposalConfidence.MEDIUM;
         this.status = status != null ? status : DataProposalStatus.PENDING;
     }
