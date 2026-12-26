@@ -236,7 +236,7 @@ public class PostTest {
                 .andExpect(jsonPath("$.data.title").value("title"))
                 .andExpect(jsonPath("$.data.content").value("content"))
                 .andExpect(jsonPath("$.data.category").value("수강신청"))
-                .andExpect(jsonPath("$.data.writer").value("횃불이"))
+                .andExpect(jsonPath("$.data.writer").value("익명"))
                 .andExpect(jsonPath("$.data.isLiked").value(false))
                 .andExpect(jsonPath("$.data.isScraped").value(false))
                 .andExpect(jsonPath("$.data.hasAuthority").value(false))
