@@ -16,6 +16,7 @@ public class DataVerificationScheduler {
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 
     private final DataVerificationService dataVerificationService;
+    private final InuCampusMapApiSyncService inuCampusMapApiSyncService;
 
     @Scheduled(cron = "0 30 4 * * *", zone = "Asia/Seoul")
     public void runDueVerifications() {
@@ -26,6 +27,18 @@ public class DataVerificationScheduler {
             }
         } catch (Exception e) {
             log.warn("data_verify_scheduler error={}", e.getMessage());
+        }
+    }
+
+    @Scheduled(cron = "0 0 4 * * SUN", zone = "Asia/Seoul")
+    public void syncOfficialCampusMap() {
+        try {
+            var result = inuCampusMapApiSyncService.syncOfficialCampusMap(null);
+            log.info("official_campus_map_scheduler done created={} updated={} unchanged={} imageProposals={} skipped={} failed={}",
+                    result.getCreatedCount(), result.getUpdatedCount(), result.getUnchangedCount(),
+                    result.getImageProposalCount(), result.getSkippedNonBuildingCount(), result.getFailedCount());
+        } catch (Exception e) {
+            log.warn("official_campus_map_scheduler error={}", e.getMessage());
         }
     }
 }

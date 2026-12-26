@@ -515,15 +515,17 @@ class DataProposalServiceTest {
         when(targetRepository.save(any(DataVerificationTarget.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
 
-        CampusPlace p1 = CampusPlace.builder().category(CampusPlaceCategory.BUILDING).campus(CampusType.SONGDO).name("1호관").locationLabel("1호관").latitude(37.37).longitude(126.63).build();
+        CampusPlace building = CampusPlace.builder().category(CampusPlaceCategory.BUILDING).campus(CampusType.SONGDO).name("1호관").locationLabel("1호관").latitude(37.37).longitude(126.63).build();
+        CampusPlace p1 = CampusPlace.builder().category(CampusPlaceCategory.ETC).campus(CampusType.SONGDO).name("편의시설").locationLabel("1호관").latitude(37.37).longitude(126.63).build();
         CampusPlace p2 = CampusPlace.builder().category(CampusPlaceCategory.CAFE).campus(CampusType.SONGDO).name("카페").locationLabel("11호관").latitude(37.37).longitude(126.63).build();
         CampusPlace p3 = CampusPlace.builder().category(CampusPlaceCategory.RESTROOM).campus(CampusType.SONGDO).name("휴게실").locationLabel("7호관").latitude(37.37).longitude(126.63).build();
+        ReflectionTestUtils.setField(building, "id", 5L);
         ReflectionTestUtils.setField(p1, "id", 10L);
         ReflectionTestUtils.setField(p2, "id", 20L);
         ReflectionTestUtils.setField(p3, "id", 30L);
 
         CampusMapVerifyHandler handler = new CampusMapVerifyHandler(placeRepository, campusPlaceService, objectMapper);
-        when(placeRepository.findAllByStatusOrderByIdAsc(CampusPlaceStatus.ACTIVE)).thenReturn(List.of(p1, p2, p3));
+        when(placeRepository.findAllByStatusOrderByIdAsc(CampusPlaceStatus.ACTIVE)).thenReturn(List.of(building, p1, p2, p3));
         when(agentVerifyClient.buildCallbackUrl()).thenReturn("https://portal.inuappcenter.kr/internal/data-proposals/callback");
         ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
         when(agentVerifyClient.submitVerifyJob(payloadCaptor.capture())).thenReturn(Map.of("status", "ACCEPTED"));

@@ -31,6 +31,10 @@ public class CampusPlaceDiffCalculator {
 
     private static final Map<String, String> ATTRIBUTE_LABELS = Map.of(
             "departments", "학과",
+            "floors", "층별 호실",
+            "phone", "대표 전화",
+            "officialArtclSeq", "공식 캠퍼스맵 ID",
+            "officialDescription", "공식 설명",
             "hasFemaleProducts", "여성용품 비치",
             "bedCount", "침대·빈백",
             "hasChangingRoom", "탈의실",
