@@ -43,7 +43,7 @@ public class CampusPlace extends BaseTimeEntity {
     private CampusPlaceCategory category;
 
     @Enumerated(EnumType.STRING)
-    @Column(length = 20)
+    @Column(length = 20, columnDefinition = "VARCHAR(20)")
     private CampusType campus;
 
     @Column(name = "sub_category", length = 40)
