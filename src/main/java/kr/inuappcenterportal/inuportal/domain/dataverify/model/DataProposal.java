@@ -27,7 +27,8 @@ import java.time.LocalDateTime;
 @Table(
         name = "data_proposal",
         indexes = {
-                @Index(name = "idx_data_proposal_domain_status", columnList = "domain, status")
+                @Index(name = "idx_data_proposal_domain_status", columnList = "domain, status"),
+                @Index(name = "idx_data_proposal_domain_entity_status", columnList = "domain, target_entity_id, status")
         }
 )
 public class DataProposal extends BaseTimeEntity {
@@ -181,6 +182,15 @@ public class DataProposal extends BaseTimeEntity {
         this.status = DataProposalStatus.REJECTED;
         this.reviewedById = reviewerId;
         this.reviewedByNickname = reviewerNickname;
+        this.reviewNote = note;
+        this.reviewedAt = at;
+    }
+
+    public void supersede(String note, LocalDateTime at) {
+        if (!isPending()) {
+            return;
+        }
+        this.status = DataProposalStatus.SUPERSEDED;
         this.reviewNote = note;
         this.reviewedAt = at;
     }

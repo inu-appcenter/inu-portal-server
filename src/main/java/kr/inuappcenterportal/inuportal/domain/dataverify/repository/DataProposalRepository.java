@@ -1,6 +1,7 @@
 package kr.inuappcenterportal.inuportal.domain.dataverify.repository;
 
 import jakarta.persistence.LockModeType;
+import kr.inuappcenterportal.inuportal.domain.dataverify.enums.DataProposalAction;
 import kr.inuappcenterportal.inuportal.domain.dataverify.enums.DataProposalConfidence;
 import kr.inuappcenterportal.inuportal.domain.dataverify.enums.DataProposalStatus;
 import kr.inuappcenterportal.inuportal.domain.dataverify.model.DataProposal;
@@ -11,10 +12,23 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.List;
 import java.util.Optional;
 
 public interface DataProposalRepository extends JpaRepository<DataProposal, Long> {
     boolean existsByDedupKey(String dedupKey);
+
+    List<DataProposal> findByDomainAndTargetEntityIdAndStatus(
+            String domain,
+            Long targetEntityId,
+            DataProposalStatus status
+    );
+
+    List<DataProposal> findByDomainAndActionTypeAndStatus(
+            String domain,
+            DataProposalAction actionType,
+            DataProposalStatus status
+    );
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from DataProposal p where p.id = :id")

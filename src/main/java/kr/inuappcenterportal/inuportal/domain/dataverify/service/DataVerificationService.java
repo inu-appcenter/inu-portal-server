@@ -285,6 +285,7 @@ public class DataVerificationService {
 
         int saved = 0;
         int duplicates = 0;
+        int superseded = 0;
         Set<String> seenInBatch = new HashSet<>();
         List<VerifyCallbackRequestDto.ProposalItem> items = callback.getProposals();
         if (items != null) {
@@ -304,15 +305,28 @@ public class DataVerificationService {
                 if (ev == null || !isSafeHttpUrl(ev.getSourceUrl()) || isBlankOrTooLong(ev.getContentHash(), MAX_HASH_LEN)) {
                     continue;
                 }
+                DataProposalAction actionType = parseAction(item.getAction());
+                Long targetEntityId = parseLongOrNull(item.getTargetId());
+                String proposedValueJson = toJson(item.getProposedValue());
+
+                superseded += supersedeStalePendingProposals(
+                        domain,
+                        jobId,
+                        actionType,
+                        targetEntityId,
+                        item.getProposedValue(),
+                        now
+                );
+
                 DataProposal proposal = DataProposal.builder()
                         .jobId(jobId)
                         .targetId(target != null ? target.getId() : null)
                         .dedupKey(dedupKey)
                         .domain(domain)
-                        .actionType(parseAction(item.getAction()))
-                        .targetEntityId(parseLongOrNull(item.getTargetId()))
+                        .actionType(actionType)
+                        .targetEntityId(targetEntityId)
                         .previousValueJson(toJson(item.getPreviousValue()))
-                        .proposedValueJson(toJson(item.getProposedValue()))
+                        .proposedValueJson(proposedValueJson)
                         .sourceUrl(ev.getSourceUrl().trim())
                         .crawledAt(truncate(ev.getCrawledAt(), MAX_CRAWLED_AT_LEN))
                         .contentHash(ev.getContentHash().trim())
@@ -340,8 +354,86 @@ public class DataVerificationService {
             target.recordRunResult("COMPLETED", null, now);
         }
 
-        log.info("data_verify_callback_completed jobId={} saved={} duplicates={}", jobId, saved, duplicates);
-        return Map.of("ok", true, "saved", saved, "duplicates", duplicates, "status", "COMPLETED");
+        log.info("data_verify_callback_completed jobId={} saved={} duplicates={} superseded={}",
+                jobId, saved, duplicates, superseded);
+        return Map.of(
+                "ok", true,
+                "saved", saved,
+                "duplicates", duplicates,
+                "superseded", superseded,
+                "status", "COMPLETED"
+        );
+    }
+
+    private int supersedeStalePendingProposals(
+            String domain,
+            String currentJobId,
+            DataProposalAction actionType,
+            Long targetEntityId,
+            Map<String, Object> proposedValue,
+            LocalDateTime at
+    ) {
+        String note = truncate("새 검증 제안(" + currentJobId + ")으로 대체됨", 500);
+        int count = 0;
+
+        if (targetEntityId != null) {
+            List<DataProposal> stale = proposalRepository.findByDomainAndTargetEntityIdAndStatus(
+                    domain, targetEntityId, DataProposalStatus.PENDING
+            );
+            for (DataProposal existing : stale) {
+                if (currentJobId.equals(existing.getJobId())) {
+                    continue;
+                }
+                existing.supersede(note, at);
+                count++;
+            }
+            return count;
+        }
+
+        if (actionType == DataProposalAction.CREATE) {
+            String newName = extractNormalizedName(proposedValue);
+            if (newName == null) {
+                return 0;
+            }
+            List<DataProposal> staleCreates = proposalRepository.findByDomainAndActionTypeAndStatus(
+                    domain, DataProposalAction.CREATE, DataProposalStatus.PENDING
+            );
+            for (DataProposal existing : staleCreates) {
+                if (currentJobId.equals(existing.getJobId())) {
+                    continue;
+                }
+                String existingName = extractNormalizedNameFromJson(existing.getProposedValueJson());
+                if (newName.equals(existingName)) {
+                    existing.supersede(note, at);
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    private String extractNormalizedNameFromJson(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            Map<String, Object> parsed = objectMapper.readValue(json, new TypeReference<Map<String, Object>>() {});
+            return extractNormalizedName(parsed);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String extractNormalizedName(Map<String, Object> map) {
+        if (map == null) {
+            return null;
+        }
+        Object raw = map.get("name");
+        if (raw == null) {
+            return null;
+        }
+        String normalized = raw.toString().replaceAll("\\s+", "").toLowerCase();
+        return normalized.isEmpty() ? null : normalized;
     }
 
     @Transactional
