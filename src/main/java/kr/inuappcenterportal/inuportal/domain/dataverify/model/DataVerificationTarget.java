@@ -52,6 +52,12 @@ public class DataVerificationTarget extends BaseTimeEntity {
     @Column(name = "max_pages")
     private Integer maxPages;
 
+    @Column(name = "deep_verify_enabled")
+    private Boolean deepVerifyEnabled;
+
+    @Column(name = "deep_verify_max_items")
+    private Integer deepVerifyMaxItems;
+
     @Column(name = "last_content_hash", length = 128)
     private String lastContentHash;
 
@@ -74,6 +80,8 @@ public class DataVerificationTarget extends BaseTimeEntity {
             String sourceKeywordsJson,
             String sourceSpecsJson,
             Integer maxPages,
+            Boolean deepVerifyEnabled,
+            Integer deepVerifyMaxItems,
             String lastContentHash,
             LocalDateTime lastVerifiedAt,
             Integer intervalDays,
@@ -87,6 +95,10 @@ public class DataVerificationTarget extends BaseTimeEntity {
         this.sourceKeywordsJson = sourceKeywordsJson;
         this.sourceSpecsJson = sourceSpecsJson;
         this.maxPages = maxPages != null && maxPages > 0 ? Math.min(maxPages, 20) : 5;
+        this.deepVerifyEnabled = deepVerifyEnabled != null ? deepVerifyEnabled : false;
+        this.deepVerifyMaxItems = deepVerifyMaxItems != null && deepVerifyMaxItems > 0
+                ? Math.min(deepVerifyMaxItems, 5)
+                : 3;
         this.lastContentHash = lastContentHash;
         this.lastVerifiedAt = lastVerifiedAt;
         this.intervalDays = intervalDays != null && intervalDays > 0 ? intervalDays : 7;

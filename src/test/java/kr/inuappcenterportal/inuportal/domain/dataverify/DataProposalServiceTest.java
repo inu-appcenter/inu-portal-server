@@ -506,4 +506,95 @@ class DataProposalServiceTest {
         assertEquals(List.of("입점", "폐점"), sources.get(1).get("keywords"));
         assertEquals(3, sources.get(1).get("maxPages"));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void seedCampusMapTargetUsesSearchQueriesSpec() {
+        when(targetRepository.findByTargetKey(DataVerificationService.SEED_CAMPUS_MAP_TARGET_KEY))
+                .thenReturn(Optional.empty());
+        when(targetRepository.save(any(DataVerificationTarget.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        CampusMapVerifyHandler handler = new CampusMapVerifyHandler(placeRepository, campusPlaceService, objectMapper);
+        when(placeRepository.findAllByStatusOrderByIdAsc(CampusPlaceStatus.ACTIVE)).thenReturn(List.of());
+        when(agentVerifyClient.buildCallbackUrl()).thenReturn("https://portal.inuappcenter.kr/internal/data-proposals/callback");
+        ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
+        when(agentVerifyClient.submitVerifyJob(payloadCaptor.capture())).thenReturn(Map.of("status", "ACCEPTED"));
+
+        DataVerificationService service = new DataVerificationService(
+                targetRepository, proposalRepository, agentVerifyClient, objectMapper, List.of(handler)
+        );
+        DataVerificationTarget seeded = service.seedCampusMapTarget();
+        service.submitTarget(seeded, false);
+
+        Map<String, Object> sent = payloadCaptor.getValue();
+        List<Map<String, Object>> sources = (List<Map<String, Object>>) sent.get("sources");
+        assertEquals(2, sources.size());
+        assertEquals(1, sources.get(0).get("maxPages"));
+        assertNotNull(sources.get(1).get("searchQueries"));
+        assertEquals(0.35, ((Number) sources.get(1).get("minScore")).doubleValue(), 0.0001);
+        assertEquals(180, sources.get(1).get("maxAgeDays"));
+        assertEquals(4, sources.get(1).get("maxPages"));
+
+        Map<String, Object> deepVerify = (Map<String, Object>) sent.get("deepVerify");
+        assertNotNull(deepVerify);
+        assertEquals(Boolean.TRUE, deepVerify.get("enabled"));
+        assertEquals(3, deepVerify.get("maxItems"));
+        assertEquals(3, deepVerify.get("maxTurnsPerItem"));
+        assertEquals(20.0, deepVerify.get("timeoutPerItemSeconds"));
+        assertEquals(Boolean.TRUE, deepVerify.get("includeUnmentionedCurrentItems"));
+        assertEquals(Boolean.FALSE, deepVerify.get("allowBrowserFallback"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void submitTargetOmitsDeepVerifyWhenDisabled() {
+        CampusMapVerifyHandler handler = new CampusMapVerifyHandler(placeRepository, campusPlaceService, objectMapper);
+        when(placeRepository.findAllByStatusOrderByIdAsc(CampusPlaceStatus.ACTIVE)).thenReturn(List.of());
+        when(agentVerifyClient.buildCallbackUrl()).thenReturn("https://portal.inuappcenter.kr/internal/data-proposals/callback");
+        ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
+        when(agentVerifyClient.submitVerifyJob(payloadCaptor.capture())).thenReturn(Map.of("status", "ACCEPTED"));
+
+        DataVerificationService service = new DataVerificationService(
+                targetRepository, proposalRepository, agentVerifyClient, objectMapper, List.of(handler)
+        );
+        DataVerificationTarget target = DataVerificationTarget.builder()
+                .domain("CAMPUS_MAP")
+                .targetKey("campus_map_no_deep")
+                .mode(DataVerifyMode.BOTH)
+                .sourcePathPattern("%/inu/642/subview.do")
+                .deepVerifyEnabled(false)
+                .build();
+        service.submitTarget(target, false);
+
+        assertNull(payloadCaptor.getValue().get("deepVerify"));
+    }
+
+    @Test
+    void callbackIgnoresUnknownDeepVerifyFieldsSafely() throws Exception {
+        String json = """
+                {
+                  "jobId": "campus_map_welfare_642__xyz",
+                  "domain": "CAMPUS_MAP",
+                  "status": "COMPLETED",
+                  "latestContentHash": "hash-deep",
+                  "proposals": [
+                    {
+                      "action": "UPDATE",
+                      "targetId": "53",
+                      "dedupKey": "deep-key-1",
+                      "deepVerified": true,
+                      "deepTraceSteps": 3,
+                      "proposedValue": {"category": "CAFE", "name": "카페ING", "locationLabel": "6호관"},
+                      "evidence": {"sourceUrl": "https://www.inu.ac.kr/inu/642/subview.do", "contentHash": "h", "quote": "카페ING", "quoteVerified": true},
+                      "reason": "심층 검증 완료",
+                      "confidence": "HIGH"
+                    }
+                  ]
+                }
+                """;
+        VerifyCallbackRequestDto dto = objectMapper.readValue(json, VerifyCallbackRequestDto.class);
+        assertEquals("COMPLETED", dto.getStatus());
+        assertEquals(1, dto.getProposals().size());
+    }
 }

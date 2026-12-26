@@ -42,8 +42,9 @@ public class DataVerificationService {
     private static final String SEED_CAMPUS_MAP_PATTERN = "%/inu/642/subview.do";
     private static final String SEED_CAMPUS_MAP_SPECS_JSON =
             "[{\"pathPatterns\":[\"%/inu/642/subview.do\"],\"maxPages\":1},"
-            + "{\"pathPatterns\":[\"%/bbs/%artclView.do%\"],\"keywords\":[\"입점\",\"폐점\",\"이전\",\"리모델링\",\"편의시설\",\"복지회관\"],\"maxPages\":3}]";
-    private static final int SEED_CAMPUS_MAP_MAX_PAGES = 4;
+            + "{\"searchQueries\":[\"복지회관 신규 입점 폐점 이전\",\"교내 편의시설 카페 식당 리모델링\"],"
+            + "\"minScore\":0.35,\"maxAgeDays\":180,\"maxPages\":4}]";
+    private static final int SEED_CAMPUS_MAP_MAX_PAGES = 5;
     private static final int MAX_JOB_ID_LEN = 128;
     private static final int MAX_DEDUP_KEY_LEN = 64;
     private static final int MAX_HASH_LEN = 64;
@@ -86,6 +87,8 @@ public class DataVerificationService {
                         .sourcePathPattern(SEED_CAMPUS_MAP_PATTERN)
                         .sourceSpecsJson(SEED_CAMPUS_MAP_SPECS_JSON)
                         .maxPages(SEED_CAMPUS_MAP_MAX_PAGES)
+                        .deepVerifyEnabled(true)
+                        .deepVerifyMaxItems(3)
                         .intervalDays(7)
                         .enabled(true)
                         .build()));
@@ -174,6 +177,19 @@ public class DataVerificationService {
         payload.put("instructions", handler.instructions());
         payload.put("currentItems", handler.loadCurrentItems());
         payload.put("idField", "id");
+        if (Boolean.TRUE.equals(target.getDeepVerifyEnabled())) {
+            int maxItems = target.getDeepVerifyMaxItems() != null && target.getDeepVerifyMaxItems() > 0
+                    ? Math.min(target.getDeepVerifyMaxItems(), 5)
+                    : 3;
+            Map<String, Object> deepVerify = new LinkedHashMap<>();
+            deepVerify.put("enabled", true);
+            deepVerify.put("maxItems", maxItems);
+            deepVerify.put("maxTurnsPerItem", 3);
+            deepVerify.put("timeoutPerItemSeconds", 20.0);
+            deepVerify.put("includeUnmentionedCurrentItems", true);
+            deepVerify.put("allowBrowserFallback", false);
+            payload.put("deepVerify", deepVerify);
+        }
 
         Map<String, Object> res = agentVerifyClient.submitVerifyJob(payload);
         log.info("data_verify_submitted targetKey={} jobId={} force={}", target.getTargetKey(), jobId, force);
