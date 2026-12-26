@@ -24,7 +24,7 @@ public class CategoryService {
         if(categoryRepository.existsByCategory(categoryDto.getCategory())){
             throw new MyException(MyErrorCode.USER_DUPLICATE_CATEGORY);
         }
-        return categoryRepository.save(Category.builder().category(categoryDto.getCategory()).build()).getId();
+        return categoryRepository.save(Category.builder().category(categoryDto.getCategory()).type(CategoryType.POST).build()).getId();
     }
 
     @Transactional
