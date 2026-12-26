@@ -47,6 +47,12 @@ public class AdminCommunityBotController {
                 .body(ResponseDto.of(communityBotService.createBot(request), "커뮤니티 봇 생성 성공"));
     }
 
+    @Operation(summary = "기본 6종 페르소나 봇 일괄 생성(멱등)")
+    @PostMapping("/seed-defaults")
+    public ResponseEntity<ResponseDto<List<BotAdminResponse>>> seedDefaultBots() {
+        return ResponseEntity.ok(ResponseDto.of(communityBotService.seedDefaultBots(), "기본 6종 페르소나 생성 성공"));
+    }
+
     @Operation(summary = "커뮤니티 봇 설정 수정")
     @PutMapping("/{botId}")
     public ResponseEntity<ResponseDto<BotAdminResponse>> updateBot(

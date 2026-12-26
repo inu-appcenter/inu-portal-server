@@ -137,4 +137,26 @@ class CommunityBotServiceTest {
         ResponseEntity<?> res = controller.getActiveBots("top-secret");
         assertThat(res.getStatusCode()).isEqualTo(HttpStatus.OK);
     }
+
+    @Test
+    @DisplayName("기본 6종 시드 - 이미 있는 코드는 건너뛰고 없는 봇만 생성")
+    void seedDefaultBotsSkipsExisting() {
+        when(botRepository.existsByCode("persona_001")).thenReturn(true);
+        when(botRepository.existsByCode("persona_002")).thenReturn(false);
+        when(botRepository.existsByCode("persona_003")).thenReturn(false);
+        when(botRepository.existsByCode("persona_004")).thenReturn(false);
+        when(botRepository.existsByCode("persona_005")).thenReturn(false);
+        when(botRepository.existsByCode("persona_006")).thenReturn(false);
+        when(memberRepository.findByStudentId(any())).thenReturn(Optional.empty());
+        when(memberRepository.save(any(Member.class))).thenAnswer(inv -> {
+            Member m = inv.getArgument(0);
+            ReflectionTestUtils.setField(m, "id", 100L);
+            return m;
+        });
+        when(botRepository.save(any(CommunityBotProfile.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(botRepository.findAllWithMemberOrderByIdAsc()).thenReturn(List.of());
+
+        communityBotService.seedDefaultBots();
+        org.mockito.Mockito.verify(botRepository, org.mockito.Mockito.times(5)).save(any(CommunityBotProfile.class));
+    }
 }
