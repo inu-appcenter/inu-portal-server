@@ -59,6 +59,9 @@ public class CommunityBotService {
             long fireId
     ) {}
 
+    private static final int DEFAULT_DAILY_POST_LIMIT = 4;
+    private static final int DEFAULT_DAILY_REPLY_LIMIT = 6;
+
     private static final List<DefaultPersonaSpec> DEFAULT_PERSONAS = List.of(
             new DefaultPersonaSpec(
                     "persona_001",
@@ -80,7 +83,7 @@ public class CommunityBotService {
                     "persona_003",
                     "기숙사생",
                     "기숙사생",
-                    "편한 구어체(~인데, ~아는 사람, ~임)와 존댓말 질문(~나요?, ~도나요?) 혼합. 1긱~4긱 입사/추합/야식 이야기 위주. 통학·자취 언급 금지.",
+                    "편한 구어체(~인데, ~아는 사람, ~임)와 존댓말 질문(~나요?, ~도나요?) 혼합. 1긱~3긱 입사/야식/생활 이야기 위주. 4긱 이상 언급·통학/자취 설정 금지.",
                     "기숙사,자유게시판",
                     3L
             ),
@@ -104,9 +107,41 @@ public class CommunityBotService {
                     "persona_006",
                     "초단문 잡담형",
                     "일상 잡담형",
-                    "스마트폰으로 툭 치는 아주 짧은 한두 줄(~임, ~네, ~듯). 마침표 거의 안 쓰고 본가 휴식·수면·일상만 짧게 남김. 가끔 제목에 질문 다 적고 본문은 ㅈㄱㄴ.",
+                    "스마트폰으로 툭 치는 아주 짧은 한두 줄(~임, ~네, ~듯). 마침표 거의 안 쓰고 수면·식사·소소한 일상만 짧게 남김. 가끔 제목에 질문 다 적고 본문은 ㅈㄱㄴ.",
                     "자유게시판",
                     6L
+            ),
+            new DefaultPersonaSpec(
+                    "persona_007",
+                    "예비 새내기",
+                    "입학 예정 새내기",
+                    "조심스럽고 공손한 존댓말(~나요?, ~알려주실 수 있나요?, ~괜찮을까요?). 입학 전 학교생활·1긱~3긱·수강신청 기초 질문 위주.",
+                    "새내기게시판",
+                    7L
+            ),
+            new DefaultPersonaSpec(
+                    "persona_008",
+                    "자취·알바생",
+                    "자취/알바 병행 학생",
+                    "현실적이고 편한 구어체(~하네, ~힘들다, ~어떡하지). 알바·식비·자취 생활·주변 밥집 고민 위주.",
+                    "자유게시판,정보게시판",
+                    8L
+            ),
+            new DefaultPersonaSpec(
+                    "persona_009",
+                    "진로·자격증 준비생",
+                    "취업/자격증 준비 학생",
+                    "담백하고 정리된 구어체와 존댓말 질문 혼합. 공모전·장학·대외활동·자격증·취업 준비 이야기 위주.",
+                    "정보게시판,자유게시판",
+                    9L
+            ),
+            new DefaultPersonaSpec(
+                    "persona_010",
+                    "밤샘·야행성",
+                    "야행성 학생",
+                    "느슨하고 짧은 반말(~네, ~겠다, ~자야지). 저녁·새벽 0~1시 잡담·야식·수면 리듬 이야기 위주.",
+                    "자유게시판,기숙사",
+                    10L
             )
     );
 
@@ -175,7 +210,20 @@ public class CommunityBotService {
     @Transactional
     public List<BotAdminResponse> seedDefaultBots() {
         for (DefaultPersonaSpec spec : DEFAULT_PERSONAS) {
-            if (botRepository.existsByCode(spec.code())) {
+            var existingOpt = botRepository.findByCodeWithMember(spec.code());
+            if (existingOpt.isPresent()) {
+                CommunityBotProfile existing = existingOpt.get();
+                existing.update(
+                        spec.displayName(),
+                        spec.personaRole(),
+                        spec.tonePrompt(),
+                        spec.preferredCategories(),
+                        DEFAULT_DAILY_POST_LIMIT,
+                        DEFAULT_DAILY_REPLY_LIMIT,
+                        null,
+                        null
+                );
+                log.info("community_bot_synced code={} memberId={}", spec.code(), existing.getMember().getId());
                 continue;
             }
             Member member = getOrCreateBotMember(spec.code(), spec.fireId());
@@ -185,8 +233,8 @@ public class CommunityBotService {
                     .personaRole(spec.personaRole())
                     .tonePrompt(spec.tonePrompt())
                     .preferredCategories(spec.preferredCategories())
-                    .dailyPostLimit(1)
-                    .dailyReplyLimit(2)
+                    .dailyPostLimit(DEFAULT_DAILY_POST_LIMIT)
+                    .dailyReplyLimit(DEFAULT_DAILY_REPLY_LIMIT)
                     .enabled(true)
                     .allowBotSeedReply(true)
                     .member(member)
