@@ -24,6 +24,9 @@ public class DataVerificationTargetResponseDto {
     private Integer deepVerifyMaxItems;
     private String lastContentHash;
     private LocalDateTime lastVerifiedAt;
+    private String lastRunStatus;
+    private LocalDateTime lastRunAt;
+    private String lastErrorDetail;
     private Integer intervalDays;
     private Boolean enabled;
 
@@ -42,6 +45,9 @@ public class DataVerificationTargetResponseDto {
                 .deepVerifyMaxItems(target.getDeepVerifyMaxItems())
                 .lastContentHash(target.getLastContentHash())
                 .lastVerifiedAt(target.getLastVerifiedAt())
+                .lastRunStatus(target.getLastRunStatus())
+                .lastRunAt(target.getLastRunAt())
+                .lastErrorDetail(target.getLastErrorDetail())
                 .intervalDays(target.getIntervalDays())
                 .enabled(target.getEnabled())
                 .build();

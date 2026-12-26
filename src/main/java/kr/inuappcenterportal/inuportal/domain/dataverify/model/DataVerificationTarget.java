@@ -64,6 +64,15 @@ public class DataVerificationTarget extends BaseTimeEntity {
     @Column(name = "last_verified_at")
     private LocalDateTime lastVerifiedAt;
 
+    @Column(name = "last_run_status", length = 30)
+    private String lastRunStatus;
+
+    @Column(name = "last_run_at")
+    private LocalDateTime lastRunAt;
+
+    @Column(name = "last_error_detail", length = 500)
+    private String lastErrorDetail;
+
     @Column(name = "interval_days", nullable = false)
     private Integer intervalDays;
 
@@ -120,5 +129,48 @@ public class DataVerificationTarget extends BaseTimeEntity {
             this.lastContentHash = contentHash;
         }
         this.lastVerifiedAt = verifiedAt;
+    }
+
+    public void recordRunResult(String status, String errorDetail, LocalDateTime runAt) {
+        this.lastRunStatus = status;
+        this.lastErrorDetail = errorDetail;
+        this.lastRunAt = runAt;
+    }
+
+    public void updateConfig(
+            String sourceSpecsJson,
+            Integer maxPages,
+            Integer intervalDays,
+            Boolean enabled,
+            Boolean deepVerifyEnabled,
+            Integer deepVerifyMaxItems
+    ) {
+        if (sourceSpecsJson != null) {
+            this.sourceSpecsJson = sourceSpecsJson;
+        }
+        if (maxPages != null) {
+            if (maxPages < 1 || maxPages > 20) {
+                throw new IllegalArgumentException("maxPages는 1~20 범위여야 합니다.");
+            }
+            this.maxPages = maxPages;
+        }
+        if (intervalDays != null) {
+            if (intervalDays < 1 || intervalDays > 365) {
+                throw new IllegalArgumentException("intervalDays는 1~365 범위여야 합니다.");
+            }
+            this.intervalDays = intervalDays;
+        }
+        if (enabled != null) {
+            this.enabled = enabled;
+        }
+        if (deepVerifyEnabled != null) {
+            this.deepVerifyEnabled = deepVerifyEnabled;
+        }
+        if (deepVerifyMaxItems != null) {
+            if (deepVerifyMaxItems < 1 || deepVerifyMaxItems > 5) {
+                throw new IllegalArgumentException("deepVerifyMaxItems는 1~5 범위여야 합니다.");
+            }
+            this.deepVerifyMaxItems = deepVerifyMaxItems;
+        }
     }
 }

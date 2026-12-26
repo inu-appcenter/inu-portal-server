@@ -10,6 +10,7 @@ import lombok.Builder;
 import lombok.Getter;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 
 @Getter
@@ -26,6 +27,10 @@ public class DataProposalResponseDto {
     private Map<String, Object> proposedValue;
     private EvidenceDto evidence;
     private String reason;
+    private String uncertaintyNote;
+    private boolean deepVerified;
+    private int deepTraceSteps;
+    private List<String> deepTrace;
     private DataProposalConfidence confidence;
     private DataProposalStatus status;
     private Long reviewedById;
@@ -62,6 +67,10 @@ public class DataProposalResponseDto {
                         .quoteVerified(Boolean.TRUE.equals(proposal.getQuoteVerified()))
                         .build())
                 .reason(proposal.getReason())
+                .uncertaintyNote(proposal.getUncertaintyNote())
+                .deepVerified(Boolean.TRUE.equals(proposal.getDeepVerified()))
+                .deepTraceSteps(proposal.getDeepTraceSteps() != null ? proposal.getDeepTraceSteps() : 0)
+                .deepTrace(parseStringList(proposal.getDeepTraceJson(), objectMapper))
                 .confidence(proposal.getConfidence())
                 .status(proposal.getStatus())
                 .reviewedById(proposal.getReviewedById())
@@ -80,6 +89,18 @@ public class DataProposalResponseDto {
             return objectMapper.readValue(json, new TypeReference<Map<String, Object>>() {});
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    private static List<String> parseStringList(String json, ObjectMapper objectMapper) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            List<String> parsed = objectMapper.readValue(json, new TypeReference<List<String>>() {});
+            return parsed != null ? parsed : List.of();
+        } catch (Exception e) {
+            return List.of();
         }
     }
 }

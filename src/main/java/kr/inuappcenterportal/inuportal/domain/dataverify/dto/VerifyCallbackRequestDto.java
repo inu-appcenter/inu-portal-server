@@ -29,8 +29,12 @@ public class VerifyCallbackRequestDto {
         private Map<String, Object> proposedValue;
         private EvidenceItem evidence;
         private String reason;
+        private String uncertaintyNote;
         private String confidence;
         private String dedupKey;
+        private Boolean deepVerified;
+        private Integer deepTraceSteps;
+        private List<String> deepTrace;
     }
 
     @Getter

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import kr.inuappcenterportal.inuportal.domain.dataverify.client.AgentVerifyClient;
 import kr.inuappcenterportal.inuportal.domain.dataverify.dto.DataProposalResponseDto;
+import kr.inuappcenterportal.inuportal.domain.dataverify.dto.DataVerificationTargetUpdateRequestDto;
 import kr.inuappcenterportal.inuportal.domain.dataverify.dto.VerifyCallbackRequestDto;
 import kr.inuappcenterportal.inuportal.domain.dataverify.enums.DataProposalAction;
 import kr.inuappcenterportal.inuportal.domain.dataverify.enums.DataProposalConfidence;
@@ -42,7 +43,7 @@ public class DataVerificationService {
     private static final String SEED_CAMPUS_MAP_PATTERN = "%/inu/642/subview.do";
     private static final String SEED_CAMPUS_MAP_SPECS_JSON =
             "[{\"pathPatterns\":[\"%/inu/642/subview.do\"],\"maxPages\":1},"
-            + "{\"searchQueries\":[\"복지회관 신규 입점 폐점 이전\",\"교내 편의시설 카페 식당 리모델링\"],"
+            + "{\"searchQueries\":[\"건물별 복지시설\",\"생협 매장\",\"복지회관\"],"
             + "\"minScore\":0.35,\"maxAgeDays\":180,\"maxPages\":4}]";
     private static final int SEED_CAMPUS_MAP_MAX_PAGES = 5;
     private static final int MAX_JOB_ID_LEN = 128;
@@ -96,22 +97,66 @@ public class DataVerificationService {
 
     @Transactional(readOnly = true)
     public Page<DataProposalResponseDto> getProposals(String domain, DataProposalStatus status, int page, int size) {
+        return getProposals(domain, status, null, null, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<DataProposalResponseDto> getProposals(
+            String domain,
+            DataProposalStatus status,
+            Boolean quoteVerified,
+            Boolean deepVerified,
+            DataProposalConfidence confidence,
+            int page,
+            int size
+    ) {
         int safePage = Math.max(page, 0);
         int safeSize = Math.min(Math.max(size, 1), 50);
         PageRequest pageable = PageRequest.of(safePage, safeSize);
-        boolean hasDomain = domain != null && !domain.isBlank();
-
-        Page<DataProposal> result;
-        if (hasDomain && status != null) {
-            result = proposalRepository.findByDomainAndStatusOrderByIdDesc(domain.trim(), status, pageable);
-        } else if (hasDomain) {
-            result = proposalRepository.findByDomainOrderByIdDesc(domain.trim(), pageable);
-        } else if (status != null) {
-            result = proposalRepository.findByStatusOrderByIdDesc(status, pageable);
-        } else {
-            result = proposalRepository.findAllByOrderByIdDesc(pageable);
-        }
+        String normalizedDomain = (domain != null && !domain.isBlank()) ? domain.trim() : null;
+        Page<DataProposal> result = proposalRepository.searchProposals(
+                normalizedDomain, status, quoteVerified, deepVerified, confidence, pageable
+        );
         return result.map(p -> DataProposalResponseDto.from(p, objectMapper));
+    }
+
+    @Transactional
+    public DataVerificationTarget updateTarget(String targetKey, DataVerificationTargetUpdateRequestDto req) {
+        if (targetKey == null || targetKey.isBlank()) {
+            throw new IllegalArgumentException("targetKey는 필수입니다.");
+        }
+        DataVerificationTarget target = targetRepository.findByTargetKey(targetKey.trim())
+                .orElseThrow(() -> new IllegalArgumentException("점검 타깃을 찾을 수 없습니다: " + targetKey));
+        String validatedSpecs = null;
+        if (req.getSourceSpecsJson() != null) {
+            String trimmed = req.getSourceSpecsJson().trim();
+            if (!trimmed.isEmpty()) {
+                try {
+                    List<Map<String, Object>> parsed = objectMapper.readValue(
+                            trimmed, new TypeReference<List<Map<String, Object>>>() {}
+                    );
+                    if (parsed == null) {
+                        throw new IllegalArgumentException("sourceSpecsJson은 JSON 배열이어야 합니다.");
+                    }
+                    validatedSpecs = trimmed;
+                } catch (IllegalArgumentException e) {
+                    throw e;
+                } catch (Exception e) {
+                    throw new IllegalArgumentException("sourceSpecsJson 형식이 올바르지 않습니다.");
+                }
+            } else {
+                validatedSpecs = "";
+            }
+        }
+        target.updateConfig(
+                validatedSpecs,
+                req.getMaxPages(),
+                req.getIntervalDays(),
+                req.getEnabled(),
+                req.getDeepVerifyEnabled(),
+                req.getDeepVerifyMaxItems()
+        );
+        return target;
     }
 
     // 외부 HTTP 호출 중 DB 커넥션을 점유하지 않도록 @Transactional을 붙이지 않는다.
@@ -217,14 +262,19 @@ public class DataVerificationService {
         LocalDateTime now = LocalDateTime.now();
 
         if ("FAILED".equals(status)) {
+            String errDetail = truncate(callback.getErrorDetail(), 500);
+            if (target != null) {
+                target.recordRunResult("FAILED", errDetail, now);
+            }
             log.warn("data_verify_callback_failed jobId={} domain={} detail={}",
-                    jobId, domain, callback.getErrorDetail());
+                    jobId, domain, errDetail);
             return Map.of("ok", true, "saved", 0, "skipped", 0, "status", "FAILED");
         }
 
         if ("SKIPPED_UNCHANGED".equals(status)) {
             if (target != null) {
                 target.markVerified(safeHash(callback.getLatestContentHash()), now);
+                target.recordRunResult("SKIPPED_UNCHANGED", null, now);
             }
             return Map.of("ok", true, "saved", 0, "skipped", 0, "status", "SKIPPED_UNCHANGED");
         }
@@ -269,6 +319,14 @@ public class DataVerificationService {
                         .evidenceQuote(ev.getQuote())
                         .quoteVerified(ev.getQuoteVerified())
                         .reason(truncate(item.getReason(), 500))
+                        .uncertaintyNote(truncate(item.getUncertaintyNote(), 500))
+                        .deepVerified(Boolean.TRUE.equals(item.getDeepVerified()))
+                        .deepTraceSteps(item.getDeepTraceSteps() != null && item.getDeepTraceSteps() > 0
+                                ? Math.min(item.getDeepTraceSteps(), 20)
+                                : 0)
+                        .deepTraceJson(item.getDeepTrace() != null && !item.getDeepTrace().isEmpty()
+                                ? toJson(item.getDeepTrace().stream().limit(10).map(s -> truncate(s, 200)).toList())
+                                : null)
                         .confidence(parseConfidence(item.getConfidence()))
                         .status(DataProposalStatus.PENDING)
                         .build();
@@ -279,6 +337,7 @@ public class DataVerificationService {
 
         if (target != null) {
             target.markVerified(safeHash(callback.getLatestContentHash()), now);
+            target.recordRunResult("COMPLETED", null, now);
         }
 
         log.info("data_verify_callback_completed jobId={} saved={} duplicates={}", jobId, saved, duplicates);
