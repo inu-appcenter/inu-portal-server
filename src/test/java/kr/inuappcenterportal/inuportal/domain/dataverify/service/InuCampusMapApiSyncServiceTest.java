@@ -185,6 +185,26 @@ class InuCampusMapApiSyncServiceTest {
         assertThat(req.getName()).isEqualTo("성지관");
     }
 
+    @Test
+    void findMatchingBuilding_matchesByNormalizedLocationLabel() {
+        CampusPlace annexA = CampusPlace.builder()
+                .category(CampusPlaceCategory.BUILDING)
+                .campus(CampusType.MICHUHOL)
+                .name("사범대학")
+                .locationLabel("미추홀별관A동")
+                .latitude(37.37)
+                .longitude(126.63)
+                .build();
+        ReflectionTestUtils.setField(annexA, "id", 32L);
+
+        CampusPlace matched = syncService.findMatchingBuilding(
+                List.of(annexA), CampusType.MICHUHOL, "999", "미추홀 별관 A동"
+        );
+
+        assertThat(matched).isNotNull();
+        assertThat(matched.getId()).isEqualTo(32L);
+    }
+
     private OfficialPlaceSummary summary(String seq, String ctgrSeq, String name, String lat, String lng) throws Exception {
         Map<String, Object> map = Map.of(
                 "artclSeq", seq,
