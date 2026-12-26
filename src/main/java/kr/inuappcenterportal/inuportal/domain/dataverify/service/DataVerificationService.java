@@ -87,6 +87,8 @@ public class DataVerificationService {
                         .sourcePathPattern(SEED_CAMPUS_MAP_PATTERN)
                         .sourceSpecsJson(SEED_CAMPUS_MAP_SPECS_JSON)
                         .maxPages(SEED_CAMPUS_MAP_MAX_PAGES)
+                        .deepVerifyEnabled(true)
+                        .deepVerifyMaxItems(3)
                         .intervalDays(7)
                         .enabled(true)
                         .build()));
@@ -175,6 +177,19 @@ public class DataVerificationService {
         payload.put("instructions", handler.instructions());
         payload.put("currentItems", handler.loadCurrentItems());
         payload.put("idField", "id");
+        if (Boolean.TRUE.equals(target.getDeepVerifyEnabled())) {
+            int maxItems = target.getDeepVerifyMaxItems() != null && target.getDeepVerifyMaxItems() > 0
+                    ? Math.min(target.getDeepVerifyMaxItems(), 5)
+                    : 3;
+            Map<String, Object> deepVerify = new LinkedHashMap<>();
+            deepVerify.put("enabled", true);
+            deepVerify.put("maxItems", maxItems);
+            deepVerify.put("maxTurnsPerItem", 3);
+            deepVerify.put("timeoutPerItemSeconds", 20.0);
+            deepVerify.put("includeUnmentionedCurrentItems", true);
+            deepVerify.put("allowBrowserFallback", false);
+            payload.put("deepVerify", deepVerify);
+        }
 
         Map<String, Object> res = agentVerifyClient.submitVerifyJob(payload);
         log.info("data_verify_submitted targetKey={} jobId={} force={}", target.getTargetKey(), jobId, force);

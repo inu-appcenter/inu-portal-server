@@ -20,6 +20,8 @@ public class DataVerificationTargetResponseDto {
     private String sourceKeywordsJson;
     private String sourceSpecsJson;
     private Integer maxPages;
+    private Boolean deepVerifyEnabled;
+    private Integer deepVerifyMaxItems;
     private String lastContentHash;
     private LocalDateTime lastVerifiedAt;
     private Integer intervalDays;
@@ -36,6 +38,8 @@ public class DataVerificationTargetResponseDto {
                 .sourceKeywordsJson(target.getSourceKeywordsJson())
                 .sourceSpecsJson(target.getSourceSpecsJson())
                 .maxPages(target.getMaxPages())
+                .deepVerifyEnabled(target.getDeepVerifyEnabled())
+                .deepVerifyMaxItems(target.getDeepVerifyMaxItems())
                 .lastContentHash(target.getLastContentHash())
                 .lastVerifiedAt(target.getLastVerifiedAt())
                 .intervalDays(target.getIntervalDays())
