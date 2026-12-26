@@ -86,6 +86,7 @@ public class CampusMapVerifyHandler implements DataVerifyHandler {
     public String instructions() {
         return "인천대학교 공식 웹페이지와 최신 공지·외부 공식 사이트(생협 등)를 확인해 캠퍼스맵 항목(currentItems)과 대조하세요.\n"
                 + "1. 대상은 비건물 카테고리(RESTROOM, CAFE, RESTAURANT, CONVENIENCE_STORE, TUMBLER, ETC)입니다. 건물(BUILDING) 본체·층별 호실·대표 전화·좌표는 공식 캠퍼스맵(739) 자동 동기화로 별도 관리하므로 제외하고, 서점·은행·우체국·안경점·미용실 등 비관리 업종도 제외하세요.\n"
+                + "   참고: RESTROOM 카테고리는 화장실이 아니라 학생 휴게실(여자휴게실·남자휴게실·남녀공용 휴게실)입니다. 화장실로 오해해 삭제(ARCHIVE) 또는 수정 제안하지 마세요.\n"
                 + "2. 출처 우선순위: 최신 입점·폐점·이전·리모델링 공지 > 공식 안내 페이지(/inu/642/subview.do, /gradpadm/5740/subview.do, inucoop.com 등). 게시일(published_at)이 더 최신인 출처를 우선하세요.\n"
                 + "3. 기존 항목(currentItems)의 명칭, 위치(locationLabel), 호실(roomNumber), 전화번호(phone)가 달라졌으면 UPDATE를 제안하세요.\n"
                 + "4. 기존 항목이 공식 목록에서 사라지고 다른 시설로 대체되었으면 UPDATE 또는 ARCHIVE를 제안하세요.\n"
@@ -286,6 +287,7 @@ public class CampusMapVerifyHandler implements DataVerifyHandler {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("id", p.getId());
         map.put("category", p.getCategory() != null ? p.getCategory().name() : null);
+        map.put("subCategory", p.getSubCategory());
         map.put("name", p.getName());
         map.put("locationLabel", p.getLocationLabel());
         map.put("roomNumber", p.getRoomNumber());
