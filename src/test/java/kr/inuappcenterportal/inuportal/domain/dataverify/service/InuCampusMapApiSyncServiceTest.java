@@ -205,6 +205,54 @@ class InuCampusMapApiSyncServiceTest {
         assertThat(matched.getId()).isEqualTo(32L);
     }
 
+    @Test
+    void syncOfficialCampusMap_attachesAedLocationsToExistingBuilding() throws Exception {
+        Map<String, Object> attrs = new LinkedHashMap<>();
+        attrs.put(CampusPlaceAttributeKeys.DEPARTMENTS, List.of(Map.of("name", "행정학과")));
+        attrs.put(CampusPlaceAttributeKeys.OFFICIAL_ARTCL_SEQ, "1");
+        CampusPlace hq = CampusPlace.builder()
+                .category(CampusPlaceCategory.BUILDING)
+                .campus(CampusType.SONGDO)
+                .subCategory("송도캠퍼스")
+                .name("대학본부")
+                .locationLabel("1호관")
+                .latitude(37.375)
+                .longitude(126.634)
+                .attributes(attrs)
+                .note("본관 메모")
+                .imageUrls(List.of("https://www.inu.ac.kr/hq.jpg"))
+                .currentVersion(1)
+                .status(CampusPlaceStatus.ACTIVE)
+                .build();
+        ReflectionTestUtils.setField(hq, "id", 1L);
+
+        when(placeRepository.findAllByStatusOrderByIdAsc(CampusPlaceStatus.ACTIVE)).thenReturn(List.of(hq));
+        when(apiClient.fetchPlaceList("8")).thenReturn(List.of(
+                summary("1", "8", "01.대학본부", "37.375", "126.634"),
+                summary("90", "8", "자동심장충격기(31대)", "37.376", "126.635")
+        ));
+        when(apiClient.fetchPlaceList("10")).thenReturn(List.of());
+        when(apiClient.fetchPlaceList("9")).thenReturn(List.of());
+        when(apiClient.fetchPlaceDetail("1")).thenReturn(detail("01.대학본부", "/hq.jpg", null, null, null));
+        when(apiClient.fetchPlaceDetail("90")).thenReturn(detail(
+                "자동심장충격기(31대)", null, null, null,
+                "<dl><dt>1호관 대학본부</dt><dd><ul><li><span></span>지하 1층</li><li><span></span>5층</li></ul></dd></dl>"
+        ));
+
+        OfficialCampusMapSyncResultDto result = syncService.syncOfficialCampusMap(null);
+
+        assertThat(result.getSkippedNonBuildingCount()).isEqualTo(1);
+        assertThat(result.getCreatedCount()).isZero();
+
+        ArgumentCaptor<CampusPlaceUpdateRequest> captor = ArgumentCaptor.forClass(CampusPlaceUpdateRequest.class);
+        verify(campusPlaceService).updatePlaceBySystem(eq(InuCampusMapApiSyncService.SYSTEM_NICKNAME), eq(1L), captor.capture());
+        assertThat(captor.getValue().getNote()).isEqualTo("본관 메모");
+        assertThat(captor.getValue().getAttributes()).containsKey(CampusPlaceAttributeKeys.DEPARTMENTS);
+        assertThat(captor.getValue().getAttributes()).containsEntry(
+                CampusPlaceAttributeKeys.AED_LOCATIONS, List.of("지하 1층", "5층")
+        );
+    }
+
     private OfficialPlaceSummary summary(String seq, String ctgrSeq, String name, String lat, String lng) throws Exception {
         Map<String, Object> map = Map.of(
                 "artclSeq", seq,

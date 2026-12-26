@@ -152,6 +152,33 @@ public class InuCampusMapApiClient {
         return floors;
     }
 
+    public static Map<String, List<String>> parseAedLocationsByBuilding(String html) {
+        if (html == null || html.isBlank()) {
+            return Map.of();
+        }
+        Document doc = Jsoup.parseBodyFragment(html);
+        Map<String, List<String>> result = new LinkedHashMap<>();
+        for (Element dt : doc.select("dt")) {
+            String buildingLabel = dt.text().trim();
+            if (buildingLabel.isEmpty()) {
+                continue;
+            }
+            Element dd = dt.nextElementSibling();
+            if (dd == null || !"dd".equalsIgnoreCase(dd.tagName())) {
+                continue;
+            }
+            List<String> locations = result.computeIfAbsent(buildingLabel, k -> new ArrayList<>());
+            for (Element li : dd.select("li")) {
+                String text = li.text().trim();
+                if (!text.isEmpty() && !locations.contains(text)) {
+                    locations.add(text);
+                }
+            }
+        }
+        result.entrySet().removeIf(e -> e.getValue().isEmpty());
+        return result;
+    }
+
     public static String normalizeFloorLabel(String rawFloor) {
         if (rawFloor == null) {
             return "";

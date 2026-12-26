@@ -68,4 +68,19 @@ class InuCampusMapApiClientTest {
         assertThat(InuCampusMapApiClient.normalizeFloorLabel("옥탑")).isEqualTo("옥탑");
         assertThat(InuCampusMapApiClient.normalizeFloorLabel("PH1")).isEqualTo("PH1");
     }
+
+    @Test
+    void parseAedLocationsByBuilding_parsesAllCampuses() {
+        String html = """
+                <dl><dt>1호관 대학본부</dt><dd><ul><li><span></span>지하 1층</li><li><span></span>5층</li><li><span></span>5층</li></ul></dd></dl>
+                <dl><dt>제물포캠퍼스 성지관</dt><dd><ul><li><span></span>1층</li></ul></dd></dl>
+                <dl><dt>빈항목</dt><dd><ul><li><span></span> </li></ul></dd></dl>
+                """;
+
+        Map<String, List<String>> parsed = InuCampusMapApiClient.parseAedLocationsByBuilding(html);
+
+        assertThat(parsed).hasSize(2);
+        assertThat(parsed.get("1호관 대학본부")).containsExactly("지하 1층", "5층");
+        assertThat(parsed.get("제물포캠퍼스 성지관")).containsExactly("1층");
+    }
 }

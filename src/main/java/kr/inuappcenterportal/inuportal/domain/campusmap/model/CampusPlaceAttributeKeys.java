@@ -11,6 +11,7 @@ public final class CampusPlaceAttributeKeys {
     public static final String FLOORS = "floors";
     public static final String OFFICIAL_ARTCL_SEQ = "officialArtclSeq";
     public static final String OFFICIAL_DESCRIPTION = "officialDescription";
+    public static final String AED_LOCATIONS = "aedLocations";
 
     private CampusPlaceAttributeKeys() {
     }

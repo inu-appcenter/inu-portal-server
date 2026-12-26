@@ -73,6 +73,7 @@ public class InuCampusMapApiSyncService {
 
     private static final Pattern NUMBERED_BUILDING_PATTERN = Pattern.compile("^0*(\\d+(?:-\\d+)?)\\.\\s*(.+)$");
     private static final Pattern LOCATION_NO_PATTERN = Pattern.compile("^0*(\\d+(?:-\\d+)?)호관");
+    private static final Pattern AED_CAMPUS_PREFIX_PATTERN = Pattern.compile("^(송도캠퍼스|미추홀캠퍼스|제물포캠퍼스)\\s*");
 
     private final InuCampusMapApiClient apiClient;
     private final CampusPlaceRepository placeRepository;
@@ -101,6 +102,7 @@ public class InuCampusMapApiSyncService {
 
         Set<Long> matchedIds = new LinkedHashSet<>();
         Set<String> seenArtclSeqs = new LinkedHashSet<>();
+        Map<CampusType, Map<String, List<String>>> aedByCampus = new LinkedHashMap<>();
         int fetchedCount = 0;
         int createdCount = 0;
         int updatedCount = 0;
@@ -122,12 +124,15 @@ public class InuCampusMapApiSyncService {
             for (OfficialPlaceSummary summary : summaries) {
                 fetchedCount++;
                 String artclNm = summary.getArtclNm() != null ? summary.getArtclNm().trim() : "";
+                String artclSeq = summary.getArtclSeq() != null ? summary.getArtclSeq().trim() : "";
                 if (isNonBuilding(artclNm)) {
                     skippedNonBuildingCount++;
+                    if (isAedItem(artclNm) && !artclSeq.isEmpty()) {
+                        collectAedLocations(source, artclSeq, aedByCampus);
+                    }
                     continue;
                 }
 
-                String artclSeq = summary.getArtclSeq() != null ? summary.getArtclSeq().trim() : "";
                 if (artclSeq.isEmpty()) {
                     failedCount++;
                     log.warn("official_campus_map_missing_seq ctgrSeq={} artclNm={}", source.ctgrSeq(), artclNm);
@@ -174,6 +179,11 @@ public class InuCampusMapApiSyncService {
                 log.warn("official_campus_map_unmatched_existing_building id={} campus={} location={} name={}",
                         building.getId(), building.getCampus(), building.getLocationLabel(), building.getName());
             }
+        }
+
+        if (!aedByCampus.isEmpty()) {
+            int aedUpdated = applyAedLocations(aedByCampus, editSummary);
+            log.info("official_campus_map_aed_applied updatedBuildings={}", aedUpdated);
         }
 
         OfficialCampusMapSyncResultDto result = OfficialCampusMapSyncResultDto.builder()
@@ -451,6 +461,170 @@ public class InuCampusMapApiSyncService {
         } catch (IllegalArgumentException e) {
             return false;
         }
+    }
+
+    private static boolean isAedItem(String artclNm) {
+        return artclNm != null && artclNm.contains("자동심장충격기");
+    }
+
+    private void collectAedLocations(
+            CampusSource source,
+            String artclSeq,
+            Map<CampusType, Map<String, List<String>>> aedByCampus
+    ) {
+        try {
+            OfficialPlaceDetail detail = apiClient.fetchPlaceDetail(artclSeq);
+            if (detail == null) {
+                return;
+            }
+            String html = detail.getFacilityCn() != null && !detail.getFacilityCn().isBlank()
+                    ? detail.getFacilityCn()
+                    : detail.getArtclCn();
+            Map<String, List<String>> parsed = InuCampusMapApiClient.parseAedLocationsByBuilding(html);
+            if (!parsed.isEmpty()) {
+                Map<String, List<String>> campusMap = aedByCampus.computeIfAbsent(source.campus(), k -> new LinkedHashMap<>());
+                parsed.forEach((buildingLabel, locs) -> {
+                    List<String> target = campusMap.computeIfAbsent(buildingLabel, k -> new java.util.ArrayList<>());
+                    for (String loc : locs) {
+                        if (!target.contains(loc)) {
+                            target.add(loc);
+                        }
+                    }
+                });
+            }
+        } catch (Exception e) {
+            log.warn("official_campus_map_aed_fetch_failed ctgrSeq={} artclSeq={} error={}",
+                    source.ctgrSeq(), artclSeq, e.getMessage());
+        }
+    }
+
+    private int applyAedLocations(
+            Map<CampusType, Map<String, List<String>>> aedByCampus,
+            String editSummary
+    ) {
+        List<CampusPlace> activeBuildings = placeRepository.findAllByStatusOrderByIdAsc(CampusPlaceStatus.ACTIVE)
+                .stream()
+                .filter(p -> p.getCategory() == CampusPlaceCategory.BUILDING)
+                .toList();
+
+        Map<Long, List<String>> pendingByPlaceId = new LinkedHashMap<>();
+        Map<Long, CampusPlace> placeById = new LinkedHashMap<>();
+        for (CampusPlace b : activeBuildings) {
+            placeById.put(b.getId(), b);
+        }
+
+        for (Map.Entry<CampusType, Map<String, List<String>>> campusEntry : aedByCampus.entrySet()) {
+            CampusType campus = campusEntry.getKey();
+            for (Map.Entry<String, List<String>> item : campusEntry.getValue().entrySet()) {
+                List<CampusPlace> matchedList = findMatchingBuildingsForAed(activeBuildings, campus, item.getKey());
+                if (matchedList.isEmpty()) {
+                    log.warn("official_campus_map_aed_unmatched campus={} label={}", campus, item.getKey());
+                    continue;
+                }
+                for (CampusPlace matched : matchedList) {
+                    List<String> merged = pendingByPlaceId.computeIfAbsent(matched.getId(), k -> new java.util.ArrayList<>());
+                    for (String loc : item.getValue()) {
+                        if (!merged.contains(loc)) {
+                            merged.add(loc);
+                        }
+                    }
+                }
+            }
+        }
+
+        int updated = 0;
+        for (Map.Entry<Long, List<String>> entry : pendingByPlaceId.entrySet()) {
+            CampusPlace place = placeById.get(entry.getKey());
+            if (place == null) {
+                continue;
+            }
+            Map<String, Object> nextAttrs = place.getAttributes() != null
+                    ? new LinkedHashMap<>(place.getAttributes())
+                    : new LinkedHashMap<>();
+            List<String> nextLocations = entry.getValue();
+            if (Objects.equals(nextAttrs.get(CampusPlaceAttributeKeys.AED_LOCATIONS), nextLocations)) {
+                continue;
+            }
+            nextAttrs.put(CampusPlaceAttributeKeys.AED_LOCATIONS, nextLocations);
+
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("baseVersion", place.getCurrentVersion());
+            payload.put("category", place.getCategory().name());
+            payload.put("campus", place.getCampus() != null ? place.getCampus().name() : null);
+            payload.put("subCategory", place.getSubCategory());
+            payload.put("name", place.getName());
+            payload.put("locationLabel", place.getLocationLabel());
+            payload.put("roomNumber", place.getRoomNumber());
+            payload.put("latitude", place.getLatitude());
+            payload.put("longitude", place.getLongitude());
+            payload.put("attributes", nextAttrs);
+            payload.put("note", place.getNote());
+            payload.put("imageUrls", place.getImageUrls() != null ? place.getImageUrls() : List.of());
+            payload.put("editSummary", editSummary);
+
+            try {
+                CampusPlaceUpdateRequest req = objectMapper.convertValue(payload, CampusPlaceUpdateRequest.class);
+                campusPlaceService.updatePlaceBySystem(SYSTEM_NICKNAME, place.getId(), req);
+                updated++;
+            } catch (Exception e) {
+                log.warn("official_campus_map_aed_update_failed placeId={} error={}", place.getId(), e.getMessage());
+            }
+        }
+        return updated;
+    }
+
+    List<CampusPlace> findMatchingBuildingsForAed(
+            List<CampusPlace> buildings,
+            CampusType campus,
+            String rawAedLabel
+    ) {
+        if (rawAedLabel == null || rawAedLabel.isBlank()) {
+            return List.of();
+        }
+        String withoutCampusPrefix = AED_CAMPUS_PREFIX_PATTERN.matcher(rawAedLabel.trim()).replaceFirst("");
+        Matcher noMatcher = LOCATION_NO_PATTERN.matcher(withoutCampusPrefix.replace(" ", ""));
+        if (noMatcher.find()) {
+            String buildingNo = noMatcher.group(1);
+            for (CampusPlace place : buildings) {
+                if (place.getCampus() != campus) {
+                    continue;
+                }
+                String loc = place.getLocationLabel() != null ? place.getLocationLabel().replace(" ", "") : "";
+                Matcher locMatcher = LOCATION_NO_PATTERN.matcher(loc);
+                if (locMatcher.find() && buildingNo.equals(locMatcher.group(1))) {
+                    return List.of(place);
+                }
+            }
+        }
+
+        String normalizedTarget = normalizeBuildingName(withoutCampusPrefix);
+        if (normalizedTarget.length() < 2) {
+            return List.of();
+        }
+
+        for (CampusPlace place : buildings) {
+            if (place.getCampus() != campus) {
+                continue;
+            }
+            if (normalizedTarget.equals(normalizeBuildingName(place.getName()))
+                    || normalizedTarget.equals(normalizeBuildingName(place.getLocationLabel()))) {
+                return List.of(place);
+            }
+        }
+
+        List<CampusPlace> prefixMatches = new java.util.ArrayList<>();
+        for (CampusPlace place : buildings) {
+            if (place.getCampus() != campus) {
+                continue;
+            }
+            String normLoc = normalizeBuildingName(place.getLocationLabel());
+            String normName = normalizeBuildingName(place.getName());
+            if ((!normLoc.isEmpty() && normLoc.startsWith(normalizedTarget))
+                    || (!normName.isEmpty() && normName.startsWith(normalizedTarget))) {
+                prefixMatches.add(place);
+            }
+        }
+        return prefixMatches;
     }
 
     private static boolean isNonBuilding(String artclNm) {
