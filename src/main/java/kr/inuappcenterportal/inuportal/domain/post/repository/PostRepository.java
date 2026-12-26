@@ -82,4 +82,10 @@ public interface PostRepository extends JpaRepository<Post,Long> {
     List<Post> findReplyCandidates(@Param("since") java.time.LocalDateTime since, @Param("maxReplies") long maxReplies, Pageable pageable);
 
     List<Post> findByMemberAndIsDeletedFalseOrderByIdDesc(Member member, Pageable pageable);
+
+    long countByCategoryAndIsDeletedFalse(String category);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("UPDATE Post p SET p.category = :target WHERE p.category IN :legacyCategories")
+    int migrateCategories(@Param("legacyCategories") List<String> legacyCategories, @Param("target") String target);
 }
