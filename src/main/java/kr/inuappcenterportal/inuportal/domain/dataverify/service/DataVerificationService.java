@@ -42,8 +42,9 @@ public class DataVerificationService {
     private static final String SEED_CAMPUS_MAP_PATTERN = "%/inu/642/subview.do";
     private static final String SEED_CAMPUS_MAP_SPECS_JSON =
             "[{\"pathPatterns\":[\"%/inu/642/subview.do\"],\"maxPages\":1},"
-            + "{\"pathPatterns\":[\"%/bbs/%artclView.do%\"],\"keywords\":[\"입점\",\"폐점\",\"이전\",\"리모델링\",\"편의시설\",\"복지회관\"],\"maxPages\":3}]";
-    private static final int SEED_CAMPUS_MAP_MAX_PAGES = 4;
+            + "{\"searchQueries\":[\"복지회관 신규 입점 폐점 이전\",\"교내 편의시설 카페 식당 리모델링\"],"
+            + "\"minScore\":0.35,\"maxAgeDays\":180,\"maxPages\":4}]";
+    private static final int SEED_CAMPUS_MAP_MAX_PAGES = 5;
     private static final int MAX_JOB_ID_LEN = 128;
     private static final int MAX_DEDUP_KEY_LEN = 64;
     private static final int MAX_HASH_LEN = 64;

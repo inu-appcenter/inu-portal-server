@@ -506,4 +506,34 @@ class DataProposalServiceTest {
         assertEquals(List.of("입점", "폐점"), sources.get(1).get("keywords"));
         assertEquals(3, sources.get(1).get("maxPages"));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void seedCampusMapTargetUsesSearchQueriesSpec() {
+        when(targetRepository.findByTargetKey(DataVerificationService.SEED_CAMPUS_MAP_TARGET_KEY))
+                .thenReturn(Optional.empty());
+        when(targetRepository.save(any(DataVerificationTarget.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        CampusMapVerifyHandler handler = new CampusMapVerifyHandler(placeRepository, campusPlaceService, objectMapper);
+        when(placeRepository.findAllByStatusOrderByIdAsc(CampusPlaceStatus.ACTIVE)).thenReturn(List.of());
+        when(agentVerifyClient.buildCallbackUrl()).thenReturn("https://portal.inuappcenter.kr/internal/data-proposals/callback");
+        ArgumentCaptor<Map<String, Object>> payloadCaptor = ArgumentCaptor.forClass(Map.class);
+        when(agentVerifyClient.submitVerifyJob(payloadCaptor.capture())).thenReturn(Map.of("status", "ACCEPTED"));
+
+        DataVerificationService service = new DataVerificationService(
+                targetRepository, proposalRepository, agentVerifyClient, objectMapper, List.of(handler)
+        );
+        DataVerificationTarget seeded = service.seedCampusMapTarget();
+        service.submitTarget(seeded, false);
+
+        Map<String, Object> sent = payloadCaptor.getValue();
+        List<Map<String, Object>> sources = (List<Map<String, Object>>) sent.get("sources");
+        assertEquals(2, sources.size());
+        assertEquals(1, sources.get(0).get("maxPages"));
+        assertNotNull(sources.get(1).get("searchQueries"));
+        assertEquals(0.35, ((Number) sources.get(1).get("minScore")).doubleValue(), 0.0001);
+        assertEquals(180, sources.get(1).get("maxAgeDays"));
+        assertEquals(4, sources.get(1).get("maxPages"));
+    }
 }
