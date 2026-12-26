@@ -217,38 +217,18 @@ public class DataVerificationService {
             nextCursor = computeNextCursor(allItems, batch, cursor);
 
             payload.put("strategy", "ENTITY_DRIVEN");
+            attachSourcesIfConfigured(target, payload);
             payload.put("currentItems", batch);
             Map<String, Object> deepVerify = new LinkedHashMap<>();
             deepVerify.put("enabled", true);
             deepVerify.put("maxItems", Math.max(1, Math.min(batch.size(), batchSize)));
             deepVerify.put("maxTurnsPerItem", 5);
-            deepVerify.put("timeoutPerItemSeconds", 30.0);
             deepVerify.put("includeUnmentionedCurrentItems", true);
             deepVerify.put("allowBrowserFallback", false);
             payload.put("deepVerify", deepVerify);
         } else {
-            List<Map<String, Object>> sourceSpecs = parseSourceSpecs(target.getSourceSpecsJson());
             payload.put("strategy", "CORPUS_SOURCE");
-            if (!sourceSpecs.isEmpty()) {
-                payload.put("sources", sourceSpecs);
-            } else {
-                List<String> pathPatterns = parseStringList(target.getSourcePathPatternsJson());
-                if (pathPatterns.isEmpty() && target.getSourcePathPattern() != null && !target.getSourcePathPattern().isBlank()) {
-                    pathPatterns = List.of(target.getSourcePathPattern().trim());
-                }
-                List<String> keywords = parseStringList(target.getSourceKeywordsJson());
-                int maxPages = target.getMaxPages() != null && target.getMaxPages() > 0
-                        ? Math.min(target.getMaxPages(), 20)
-                        : 5;
-
-                Map<String, Object> source = new LinkedHashMap<>();
-                source.put("pathPatterns", pathPatterns);
-                if (!keywords.isEmpty()) {
-                    source.put("keywords", keywords);
-                }
-                source.put("maxPages", maxPages);
-                payload.put("source", source);
-            }
+            attachSourcesIfConfigured(target, payload);
             payload.put("lastContentHash", force ? null : target.getLastContentHash());
             payload.put("currentItems", handler.loadCurrentItems());
             if (Boolean.TRUE.equals(target.getDeepVerifyEnabled())) {
@@ -571,6 +551,33 @@ public class DataVerificationService {
         }
         String targetKey = jobId.substring(0, sep);
         return targetRepository.findByTargetKey(targetKey).orElse(null);
+    }
+
+    private void attachSourcesIfConfigured(DataVerificationTarget target, Map<String, Object> payload) {
+        List<Map<String, Object>> sourceSpecs = parseSourceSpecs(target.getSourceSpecsJson());
+        if (!sourceSpecs.isEmpty()) {
+            payload.put("sources", sourceSpecs);
+            return;
+        }
+        List<String> pathPatterns = parseStringList(target.getSourcePathPatternsJson());
+        if (pathPatterns.isEmpty() && target.getSourcePathPattern() != null && !target.getSourcePathPattern().isBlank()) {
+            pathPatterns = List.of(target.getSourcePathPattern().trim());
+        }
+        if (pathPatterns.isEmpty()) {
+            return;
+        }
+        List<String> keywords = parseStringList(target.getSourceKeywordsJson());
+        int maxPages = target.getMaxPages() != null && target.getMaxPages() > 0
+                ? Math.min(target.getMaxPages(), 20)
+                : 5;
+
+        Map<String, Object> source = new LinkedHashMap<>();
+        source.put("pathPatterns", pathPatterns);
+        if (!keywords.isEmpty()) {
+            source.put("keywords", keywords);
+        }
+        source.put("maxPages", maxPages);
+        payload.put("source", source);
     }
 
     private List<Map<String, Object>> parseSourceSpecs(String json) {
