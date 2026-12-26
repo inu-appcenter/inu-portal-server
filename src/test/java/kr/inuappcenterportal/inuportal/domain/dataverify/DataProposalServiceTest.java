@@ -707,4 +707,150 @@ class DataProposalServiceTest {
         assertEquals(4, updated.getDeepVerifyMaxItems());
         assertEquals(3, updated.getIntervalDays());
     }
+
+    @Test
+    void handleCallbackSupersedesOldPendingUpdateForSameEntityButNotSameJob() throws Exception {
+        DataVerificationTarget target = DataVerificationTarget.builder()
+                .domain("CAMPUS_MAP")
+                .targetKey("campus_map_welfare_642")
+                .mode(DataVerifyMode.BOTH)
+                .sourcePathPattern("%/inu/642/subview.do")
+                .build();
+        when(targetRepository.findByTargetKey("campus_map_welfare_642")).thenReturn(Optional.of(target));
+        when(proposalRepository.existsByDedupKey("new-hash-key")).thenReturn(false);
+
+        DataProposal oldPending = DataProposal.builder()
+                .jobId("campus_map_welfare_642__old")
+                .dedupKey("old-hash-key")
+                .domain("CAMPUS_MAP")
+                .actionType(DataProposalAction.UPDATE)
+                .targetEntityId(61L)
+                .sourceUrl("https://www.inu.ac.kr/inu/642/subview.do")
+                .contentHash("h-old")
+                .evidenceQuote("CU 복지회관점")
+                .quoteVerified(true)
+                .reason("이전 제안")
+                .status(DataProposalStatus.PENDING)
+                .build();
+        DataProposal sameJobPending = DataProposal.builder()
+                .jobId("campus_map_welfare_642__new")
+                .dedupKey("same-job-key")
+                .domain("CAMPUS_MAP")
+                .actionType(DataProposalAction.UPDATE)
+                .targetEntityId(61L)
+                .sourceUrl("https://www.inu.ac.kr/inu/642/subview.do")
+                .contentHash("h-new")
+                .evidenceQuote("쿱스켓")
+                .quoteVerified(true)
+                .reason("같은 잡 제안")
+                .status(DataProposalStatus.PENDING)
+                .build();
+
+        when(proposalRepository.findByDomainAndTargetEntityIdAndStatus(
+                "CAMPUS_MAP", 61L, DataProposalStatus.PENDING
+        )).thenReturn(List.of(oldPending, sameJobPending));
+
+        String json = """
+                {
+                  "jobId": "campus_map_welfare_642__new",
+                  "domain": "CAMPUS_MAP",
+                  "status": "COMPLETED",
+                  "latestContentHash": "hash-v3",
+                  "proposals": [
+                    {
+                      "action": "UPDATE",
+                      "targetId": "61",
+                      "dedupKey": "new-hash-key",
+                      "proposedValue": {"category": "CONVENIENCE_STORE", "name": "쿱스켓", "locationLabel": "11호관"},
+                      "evidence": {"sourceUrl": "https://www.inu.ac.kr/inu/642/subview.do", "contentHash": "h-new", "quote": "쿱스켓", "quoteVerified": true},
+                      "reason": "갱신 제안",
+                      "confidence": "HIGH"
+                    }
+                  ]
+                }
+                """;
+        VerifyCallbackRequestDto dto = objectMapper.readValue(json, VerifyCallbackRequestDto.class);
+        DataVerificationService service = new DataVerificationService(
+                targetRepository, proposalRepository, agentVerifyClient, objectMapper, List.of()
+        );
+        Map<String, Object> result = service.handleCallback(dto);
+
+        assertEquals(1, result.get("saved"));
+        assertEquals(1, result.get("superseded"));
+        assertEquals(DataProposalStatus.SUPERSEDED, oldPending.getStatus());
+        assertEquals(DataProposalStatus.PENDING, sameJobPending.getStatus());
+        assertNotNull(oldPending.getReviewedAt());
+    }
+
+    @Test
+    void handleCallbackSupersedesOnlyMatchingNameCreatePending() throws Exception {
+        DataVerificationTarget target = DataVerificationTarget.builder()
+                .domain("CAMPUS_MAP")
+                .targetKey("campus_map_welfare_642")
+                .mode(DataVerifyMode.BOTH)
+                .sourcePathPattern("%/inu/642/subview.do")
+                .build();
+        when(targetRepository.findByTargetKey("campus_map_welfare_642")).thenReturn(Optional.of(target));
+        when(proposalRepository.existsByDedupKey("create-new-key")).thenReturn(false);
+
+        DataProposal sameNameCreate = DataProposal.builder()
+                .jobId("campus_map_welfare_642__old")
+                .dedupKey("create-old-1")
+                .domain("CAMPUS_MAP")
+                .actionType(DataProposalAction.CREATE)
+                .proposedValueJson("{\"name\":\"메가커피 생협\"}")
+                .sourceUrl("https://www.inu.ac.kr/inu/642/subview.do")
+                .contentHash("h-old")
+                .evidenceQuote("메가커피 생협")
+                .quoteVerified(true)
+                .reason("이전 신규 제안")
+                .status(DataProposalStatus.PENDING)
+                .build();
+        DataProposal differentNameCreate = DataProposal.builder()
+                .jobId("campus_map_welfare_642__old")
+                .dedupKey("create-old-2")
+                .domain("CAMPUS_MAP")
+                .actionType(DataProposalAction.CREATE)
+                .proposedValueJson("{\"name\":\"미유카페\"}")
+                .sourceUrl("https://www.inu.ac.kr/inu/642/subview.do")
+                .contentHash("h-old")
+                .evidenceQuote("미유카페")
+                .quoteVerified(true)
+                .reason("다른 매장")
+                .status(DataProposalStatus.PENDING)
+                .build();
+
+        when(proposalRepository.findByDomainAndActionTypeAndStatus(
+                "CAMPUS_MAP", DataProposalAction.CREATE, DataProposalStatus.PENDING
+        )).thenReturn(List.of(sameNameCreate, differentNameCreate));
+
+        String json = """
+                {
+                  "jobId": "campus_map_welfare_642__new",
+                  "domain": "CAMPUS_MAP",
+                  "status": "COMPLETED",
+                  "latestContentHash": "hash-v4",
+                  "proposals": [
+                    {
+                      "action": "CREATE",
+                      "dedupKey": "create-new-key",
+                      "proposedValue": {"category": "CAFE", "name": "메가커피생협", "locationLabel": "11호관 113호"},
+                      "evidence": {"sourceUrl": "https://www.inu.ac.kr/inu/642/subview.do", "contentHash": "h-new", "quote": "메가커피생협", "quoteVerified": true},
+                      "reason": "갱신 신규 제안",
+                      "confidence": "HIGH"
+                    }
+                  ]
+                }
+                """;
+        VerifyCallbackRequestDto dto = objectMapper.readValue(json, VerifyCallbackRequestDto.class);
+        DataVerificationService service = new DataVerificationService(
+                targetRepository, proposalRepository, agentVerifyClient, objectMapper, List.of()
+        );
+        Map<String, Object> result = service.handleCallback(dto);
+
+        assertEquals(1, result.get("saved"));
+        assertEquals(1, result.get("superseded"));
+        assertEquals(DataProposalStatus.SUPERSEDED, sameNameCreate.getStatus());
+        assertEquals(DataProposalStatus.PENDING, differentNameCreate.getStatus());
+    }
 }
