@@ -60,8 +60,12 @@ class InuCampusMapApiClientTest {
     @Test
     void normalizeFloorLabel_normalizesKnownCodesAndKeepsUnknown() {
         assertThat(InuCampusMapApiClient.normalizeFloorLabel("BF02")).isEqualTo("B2");
+        assertThat(InuCampusMapApiClient.normalizeFloorLabel("B01층")).isEqualTo("B1");
         assertThat(InuCampusMapApiClient.normalizeFloorLabel("FL12")).isEqualTo("12F");
+        assertThat(InuCampusMapApiClient.normalizeFloorLabel("01층")).isEqualTo("1F");
+        assertThat(InuCampusMapApiClient.normalizeFloorLabel("03층")).isEqualTo("3F");
         assertThat(InuCampusMapApiClient.normalizeFloorLabel("RF01")).isEqualTo("옥상");
+        assertThat(InuCampusMapApiClient.normalizeFloorLabel("옥탑")).isEqualTo("옥탑");
         assertThat(InuCampusMapApiClient.normalizeFloorLabel("PH1")).isEqualTo("PH1");
     }
 }

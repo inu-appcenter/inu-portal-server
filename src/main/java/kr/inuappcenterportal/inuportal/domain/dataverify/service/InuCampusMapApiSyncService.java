@@ -419,6 +419,10 @@ public class InuCampusMapApiSyncService {
                 if (!normalizedPlaceName.isEmpty() && normalizedPlaceName.equals(normalizedApiName)) {
                     return place;
                 }
+                String normalizedLocation = normalizeBuildingName(place.getLocationLabel());
+                if (!normalizedLocation.isEmpty() && normalizedLocation.equals(normalizedApiName)) {
+                    return place;
+                }
             }
         }
         return null;

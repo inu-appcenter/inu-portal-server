@@ -41,6 +41,8 @@ public class InuCampusMapApiClient {
     private static final Pattern BF_PATTERN = Pattern.compile("^BF0*(\\d+)$", Pattern.CASE_INSENSITIVE);
     private static final Pattern FL_PATTERN = Pattern.compile("^FL0*(\\d+)$", Pattern.CASE_INSENSITIVE);
     private static final Pattern RF_PATTERN = Pattern.compile("^RF\\d*$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern B_KR_PATTERN = Pattern.compile("^B0*(\\d+)층$");
+    private static final Pattern F_KR_PATTERN = Pattern.compile("^0*(\\d+)층$");
 
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
@@ -162,9 +164,17 @@ public class InuCampusMapApiClient {
         if (bfMatcher.matches()) {
             return "B" + bfMatcher.group(1);
         }
+        Matcher bKrMatcher = B_KR_PATTERN.matcher(trimmed);
+        if (bKrMatcher.matches()) {
+            return "B" + bKrMatcher.group(1);
+        }
         Matcher flMatcher = FL_PATTERN.matcher(trimmed);
         if (flMatcher.matches()) {
             return flMatcher.group(1) + "F";
+        }
+        Matcher fKrMatcher = F_KR_PATTERN.matcher(trimmed);
+        if (fKrMatcher.matches()) {
+            return fKrMatcher.group(1) + "F";
         }
         if (RF_PATTERN.matcher(trimmed).matches()) {
             return "옥상";
