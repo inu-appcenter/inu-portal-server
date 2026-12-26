@@ -363,7 +363,7 @@ public class CommunityBotService {
         return memberRepository.findByStudentId(studentId).orElseGet(() -> {
             Member member = Member.builder()
                     .studentId(studentId)
-                    .roles(List.of("ROLE_USER"))
+                    .roles(new java.util.ArrayList<>(List.of("ROLE_USER")))
                     .build();
             member.setMemberType(MemberType.BOT);
             member.completeOnboarding(studentId, fireId, null, null, null, false);
