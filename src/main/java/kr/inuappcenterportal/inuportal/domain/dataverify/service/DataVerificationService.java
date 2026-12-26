@@ -85,12 +85,15 @@ public class DataVerificationService {
                         .domain(CampusMapVerifyHandler.DOMAIN)
                         .targetKey(SEED_CAMPUS_MAP_TARGET_KEY)
                         .mode(DataVerifyMode.BOTH)
+                        .strategy("ENTITY_DRIVEN")
+                        .rotationCursor(0L)
+                        .batchSize(12)
                         .sourcePathPattern(SEED_CAMPUS_MAP_PATTERN)
                         .sourceSpecsJson(SEED_CAMPUS_MAP_SPECS_JSON)
                         .maxPages(SEED_CAMPUS_MAP_MAX_PAGES)
                         .deepVerifyEnabled(true)
                         .deepVerifyMaxItems(3)
-                        .intervalDays(7)
+                        .intervalDays(1)
                         .enabled(true)
                         .build()));
     }
@@ -149,6 +152,9 @@ public class DataVerificationService {
             }
         }
         target.updateConfig(
+                req.getStrategy(),
+                req.getRotationCursor(),
+                req.getBatchSize(),
                 validatedSpecs,
                 req.getMaxPages(),
                 req.getIntervalDays(),
@@ -191,59 +197,130 @@ public class DataVerificationService {
         DataVerifyHandler handler = requireHandler(target.getDomain());
         String jobId = buildJobId(target.getTargetKey());
 
-        List<Map<String, Object>> sourceSpecs = parseSourceSpecs(target.getSourceSpecsJson());
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("jobId", jobId);
         payload.put("domain", target.getDomain());
         payload.put("mode", target.getMode().name());
         payload.put("callbackUrl", agentVerifyClient.buildCallbackUrl());
-        if (!sourceSpecs.isEmpty()) {
-            payload.put("sources", sourceSpecs);
-        } else {
-            List<String> pathPatterns = parseStringList(target.getSourcePathPatternsJson());
-            if (pathPatterns.isEmpty() && target.getSourcePathPattern() != null && !target.getSourcePathPattern().isBlank()) {
-                pathPatterns = List.of(target.getSourcePathPattern().trim());
-            }
-            List<String> keywords = parseStringList(target.getSourceKeywordsJson());
-            int maxPages = target.getMaxPages() != null && target.getMaxPages() > 0
-                    ? Math.min(target.getMaxPages(), 20)
-                    : 5;
-
-            Map<String, Object> source = new LinkedHashMap<>();
-            source.put("pathPatterns", pathPatterns);
-            if (!keywords.isEmpty()) {
-                source.put("keywords", keywords);
-            }
-            source.put("maxPages", maxPages);
-            payload.put("source", source);
-        }
-        payload.put("lastContentHash", force ? null : target.getLastContentHash());
         payload.put("itemSchema", handler.itemSchema());
         payload.put("instructions", handler.instructions());
-        payload.put("currentItems", handler.loadCurrentItems());
         payload.put("idField", "id");
-        if (Boolean.TRUE.equals(target.getDeepVerifyEnabled())) {
-            int maxItems = target.getDeepVerifyMaxItems() != null && target.getDeepVerifyMaxItems() > 0
-                    ? Math.min(target.getDeepVerifyMaxItems(), 5)
-                    : 3;
+
+        Long nextCursor = null;
+        if (target.isEntityDriven()) {
+            int batchSize = (target.getBatchSize() != null && target.getBatchSize() > 0)
+                    ? Math.min(target.getBatchSize(), 20)
+                    : 12;
+            long cursor = target.getRotationCursor() != null ? target.getRotationCursor() : 0L;
+            List<Map<String, Object>> allItems = handler.loadCurrentItems();
+            List<Map<String, Object>> batch = sliceRotationBatch(allItems, cursor, batchSize);
+            nextCursor = computeNextCursor(allItems, batch, cursor);
+
+            payload.put("strategy", "ENTITY_DRIVEN");
+            payload.put("currentItems", batch);
             Map<String, Object> deepVerify = new LinkedHashMap<>();
             deepVerify.put("enabled", true);
-            deepVerify.put("maxItems", maxItems);
+            deepVerify.put("maxItems", Math.max(1, Math.min(batch.size(), batchSize)));
             deepVerify.put("maxTurnsPerItem", 3);
             deepVerify.put("timeoutPerItemSeconds", 20.0);
             deepVerify.put("includeUnmentionedCurrentItems", true);
             deepVerify.put("allowBrowserFallback", false);
             payload.put("deepVerify", deepVerify);
+        } else {
+            List<Map<String, Object>> sourceSpecs = parseSourceSpecs(target.getSourceSpecsJson());
+            payload.put("strategy", "CORPUS_SOURCE");
+            if (!sourceSpecs.isEmpty()) {
+                payload.put("sources", sourceSpecs);
+            } else {
+                List<String> pathPatterns = parseStringList(target.getSourcePathPatternsJson());
+                if (pathPatterns.isEmpty() && target.getSourcePathPattern() != null && !target.getSourcePathPattern().isBlank()) {
+                    pathPatterns = List.of(target.getSourcePathPattern().trim());
+                }
+                List<String> keywords = parseStringList(target.getSourceKeywordsJson());
+                int maxPages = target.getMaxPages() != null && target.getMaxPages() > 0
+                        ? Math.min(target.getMaxPages(), 20)
+                        : 5;
+
+                Map<String, Object> source = new LinkedHashMap<>();
+                source.put("pathPatterns", pathPatterns);
+                if (!keywords.isEmpty()) {
+                    source.put("keywords", keywords);
+                }
+                source.put("maxPages", maxPages);
+                payload.put("source", source);
+            }
+            payload.put("lastContentHash", force ? null : target.getLastContentHash());
+            payload.put("currentItems", handler.loadCurrentItems());
+            if (Boolean.TRUE.equals(target.getDeepVerifyEnabled())) {
+                int maxItems = target.getDeepVerifyMaxItems() != null && target.getDeepVerifyMaxItems() > 0
+                        ? Math.min(target.getDeepVerifyMaxItems(), 5)
+                        : 3;
+                Map<String, Object> deepVerify = new LinkedHashMap<>();
+                deepVerify.put("enabled", true);
+                deepVerify.put("maxItems", maxItems);
+                deepVerify.put("maxTurnsPerItem", 3);
+                deepVerify.put("timeoutPerItemSeconds", 20.0);
+                deepVerify.put("includeUnmentionedCurrentItems", true);
+                deepVerify.put("allowBrowserFallback", false);
+                payload.put("deepVerify", deepVerify);
+            }
         }
 
         Map<String, Object> res = agentVerifyClient.submitVerifyJob(payload);
-        log.info("data_verify_submitted targetKey={} jobId={} force={}", target.getTargetKey(), jobId, force);
+        if (nextCursor != null) {
+            target.advanceCursor(nextCursor);
+            targetRepository.save(target);
+        }
+        log.info("data_verify_submitted targetKey={} jobId={} strategy={} force={}",
+                target.getTargetKey(), jobId, payload.get("strategy"), force);
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("targetKey", target.getTargetKey());
         out.put("jobId", jobId);
         out.put("agentResponse", res);
         return out;
+    }
+
+    private List<Map<String, Object>> sliceRotationBatch(List<Map<String, Object>> allItems, long cursor, int batchSize) {
+        if (allItems.isEmpty()) {
+            return List.of();
+        }
+        List<Map<String, Object>> afterCursor = allItems.stream()
+                .filter(item -> extractItemId(item) > cursor)
+                .limit(batchSize)
+                .toList();
+        if (!afterCursor.isEmpty()) {
+            return afterCursor;
+        }
+        // 끝까지 순환했으면 0번(처음)부터 다시 시작한다.
+        return allItems.stream().limit(batchSize).toList();
+    }
+
+    private long computeNextCursor(List<Map<String, Object>> allItems, List<Map<String, Object>> batch, long prevCursor) {
+        if (allItems.isEmpty() || batch.isEmpty()) {
+            return 0L;
+        }
+        long lastInBatch = extractItemId(batch.get(batch.size() - 1));
+        long maxId = extractItemId(allItems.get(allItems.size() - 1));
+        if (lastInBatch >= maxId || lastInBatch <= 0L) {
+            return 0L;
+        }
+        return lastInBatch;
+    }
+
+    private long extractItemId(Map<String, Object> item) {
+        if (item == null || item.get("id") == null) {
+            return 0L;
+        }
+        Object raw = item.get("id");
+        if (raw instanceof Number num) {
+            return num.longValue();
+        }
+        try {
+            return Long.parseLong(String.valueOf(raw).trim());
+        } catch (NumberFormatException e) {
+            return 0L;
+        }
     }
 
     @Transactional

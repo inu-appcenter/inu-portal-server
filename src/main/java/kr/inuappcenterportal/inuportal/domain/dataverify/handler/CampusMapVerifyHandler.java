@@ -39,10 +39,13 @@ public class CampusMapVerifyHandler implements DataVerifyHandler {
     public static final String RECOMMENDATION_FIELD = "recommendation";
 
     private static final Set<CampusPlaceCategory> VERIFIABLE_CATEGORIES = Set.of(
+            CampusPlaceCategory.BUILDING,
+            CampusPlaceCategory.RESTROOM,
             CampusPlaceCategory.CAFE,
             CampusPlaceCategory.RESTAURANT,
             CampusPlaceCategory.CONVENIENCE_STORE,
-            CampusPlaceCategory.TUMBLER
+            CampusPlaceCategory.TUMBLER,
+            CampusPlaceCategory.ETC
     );
     private static final Pattern BUILDING_NO_PATTERN = Pattern.compile("(\\d+(?:-\\d+)?호관)");
 
@@ -60,7 +63,7 @@ public class CampusMapVerifyHandler implements DataVerifyHandler {
         Map<String, Object> properties = new LinkedHashMap<>();
         properties.put("category", Map.of(
                 "type", "string",
-                "enum", List.of("CAFE", "RESTAURANT", "CONVENIENCE_STORE", "TUMBLER")
+                "enum", List.of("BUILDING", "RESTROOM", "CAFE", "RESTAURANT", "CONVENIENCE_STORE", "TUMBLER", "ETC")
         ));
         properties.put("name", Map.of("type", "string", "minLength", 1, "maxLength", 100));
         properties.put("locationLabel", Map.of("type", "string", "minLength", 1, "maxLength", 100));
@@ -82,15 +85,15 @@ public class CampusMapVerifyHandler implements DataVerifyHandler {
 
     @Override
     public String instructions() {
-        return "인천대학교 공식 편의/복지 페이지와 최신 입점·폐점·이전·리모델링 공지 등 다중 출처를 교차 검증해 currentItems와 대조하세요.\n"
-                + "1. 식당/카페/편의점/매점/휴게음식점 항목만 대상으로 합니다(서점·은행·우체국·안경점·미용실 등 기타 복지시설은 제외).\n"
-                + "2. 출처 우선순위: 최신 입점·폐점·이전·리모델링 공지 > 공식 편의/복지 페이지(/inu/642/subview.do). 게시일(published_at)이나 본문 기준 연도가 더 최신인 출처를 우선하세요.\n"
-                + "3. 기존 항목(currentItems)과 같은 건물·위치의 매장이 명칭, 호실(roomNumber), 전화번호(phone)가 달라졌으면 UPDATE를 제안하세요.\n"
-                + "4. 기존 항목이 공식 목록에서 사라지고 다른 매장으로 대체되었으면 UPDATE 또는 ARCHIVE를 제안하세요.\n"
-                + "5. currentItems에 없는 신규 식당/카페/편의점/매점은 CREATE로 제안하고, buildingHint에 호관명(예: '11호관', '29호관')을 적으세요.\n"
+        return "인천대학교 공식 웹페이지와 최신 공지·외부 공식 사이트(생협 등)를 확인해 캠퍼스맵 항목(currentItems)과 대조하세요.\n"
+                + "1. 대상은 캠퍼스맵 전체 카테고리(BUILDING, RESTROOM, CAFE, RESTAURANT, CONVENIENCE_STORE, TUMBLER, ETC)입니다. 서점·은행·우체국·안경점·미용실 등 비관리 업종은 제외하세요.\n"
+                + "2. 출처 우선순위: 최신 입점·폐점·이전·리모델링 공지 > 공식 안내 페이지(/inu/642/subview.do, /gradpadm/5740/subview.do, inucoop.com 등). 게시일(published_at)이 더 최신인 출처를 우선하세요.\n"
+                + "3. 기존 항목(currentItems)의 명칭, 위치(locationLabel), 호실(roomNumber), 전화번호(phone)가 달라졌으면 UPDATE를 제안하세요.\n"
+                + "4. 기존 항목이 공식 목록에서 사라지고 다른 시설로 대체되었으면 UPDATE 또는 ARCHIVE를 제안하세요.\n"
+                + "5. currentItems에 없는 신규 시설·매장은 CREATE로 제안하고, buildingHint에 호관명(예: '11호관', '29호관')을 적으세요.\n"
                 + "6. recommendation 판정 규칙:\n"
                 + "   - APPLY_PROPOSED: 최신 공식 출처 간 모순이 없고 변경·신규 근거가 명확한 경우\n"
-                + "   - KEEP_CURRENT: 공식 편의/복지 페이지가 최신 공지보다 구버전이거나 반영 지연일 가능성이 높아 기존 값 유지가 더 타당한 경우\n"
+                + "   - KEEP_CURRENT: 공식 페이지가 구버전이거나 반영 지연일 가능성이 높아 기존 값 유지가 더 타당한 경우\n"
                 + "   - NEEDS_REVIEW: 출처 간 상호·호실·운영상태가 충돌하거나 근거가 불충분해 관리자 직접 확인이 필요한 경우\n"
                 + "7. 기존 값과 완전히 동일하고 충돌도 없는 항목은 제안하지 마세요.";
     }

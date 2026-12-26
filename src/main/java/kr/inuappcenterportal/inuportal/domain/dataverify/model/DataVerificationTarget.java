@@ -37,6 +37,15 @@ public class DataVerificationTarget extends BaseTimeEntity {
     @Column(nullable = false, length = 20)
     private DataVerifyMode mode;
 
+    @Column(name = "strategy", length = 30)
+    private String strategy;
+
+    @Column(name = "rotation_cursor")
+    private Long rotationCursor;
+
+    @Column(name = "batch_size")
+    private Integer batchSize;
+
     @Column(name = "source_path_pattern", nullable = false, length = 500)
     private String sourcePathPattern;
 
@@ -84,6 +93,9 @@ public class DataVerificationTarget extends BaseTimeEntity {
             String domain,
             String targetKey,
             DataVerifyMode mode,
+            String strategy,
+            Long rotationCursor,
+            Integer batchSize,
             String sourcePathPattern,
             String sourcePathPatternsJson,
             String sourceKeywordsJson,
@@ -99,6 +111,9 @@ public class DataVerificationTarget extends BaseTimeEntity {
         this.domain = domain;
         this.targetKey = targetKey;
         this.mode = mode != null ? mode : DataVerifyMode.BOTH;
+        this.strategy = (strategy != null && !strategy.isBlank()) ? strategy.trim().toUpperCase() : "CORPUS_SOURCE";
+        this.rotationCursor = rotationCursor != null && rotationCursor >= 0 ? rotationCursor : 0L;
+        this.batchSize = batchSize != null && batchSize > 0 ? Math.min(batchSize, 20) : 12;
         this.sourcePathPattern = sourcePathPattern;
         this.sourcePathPatternsJson = sourcePathPatternsJson;
         this.sourceKeywordsJson = sourceKeywordsJson;
@@ -137,7 +152,18 @@ public class DataVerificationTarget extends BaseTimeEntity {
         this.lastRunAt = runAt;
     }
 
+    public void advanceCursor(Long nextCursor) {
+        this.rotationCursor = (nextCursor != null && nextCursor >= 0) ? nextCursor : 0L;
+    }
+
+    public boolean isEntityDriven() {
+        return "ENTITY_DRIVEN".equalsIgnoreCase(this.strategy);
+    }
+
     public void updateConfig(
+            String strategy,
+            Long rotationCursor,
+            Integer batchSize,
             String sourceSpecsJson,
             Integer maxPages,
             Integer intervalDays,
@@ -145,6 +171,25 @@ public class DataVerificationTarget extends BaseTimeEntity {
             Boolean deepVerifyEnabled,
             Integer deepVerifyMaxItems
     ) {
+        if (strategy != null && !strategy.isBlank()) {
+            String norm = strategy.trim().toUpperCase();
+            if (!"CORPUS_SOURCE".equals(norm) && !"ENTITY_DRIVEN".equals(norm)) {
+                throw new IllegalArgumentException("strategy는 CORPUS_SOURCE 또는 ENTITY_DRIVEN이어야 합니다.");
+            }
+            this.strategy = norm;
+        }
+        if (rotationCursor != null) {
+            if (rotationCursor < 0) {
+                throw new IllegalArgumentException("rotationCursor는 0 이상이어야 합니다.");
+            }
+            this.rotationCursor = rotationCursor;
+        }
+        if (batchSize != null) {
+            if (batchSize < 1 || batchSize > 20) {
+                throw new IllegalArgumentException("batchSize는 1~20 범위여야 합니다.");
+            }
+            this.batchSize = batchSize;
+        }
         if (sourceSpecsJson != null) {
             this.sourceSpecsJson = sourceSpecsJson;
         }
