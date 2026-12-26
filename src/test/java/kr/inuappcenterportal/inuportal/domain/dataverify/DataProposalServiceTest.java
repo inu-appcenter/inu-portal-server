@@ -539,7 +539,7 @@ class DataProposalServiceTest {
 
         Map<String, Object> sent = payloadCaptor.getValue();
         assertEquals("ENTITY_DRIVEN", sent.get("strategy"));
-        assertNull(sent.get("sources"));
+        assertNotNull(sent.get("sources"));
         assertNull(sent.get("source"));
         List<Map<String, Object>> items = (List<Map<String, Object>>) sent.get("currentItems");
         assertEquals(2, items.size());
@@ -549,6 +549,7 @@ class DataProposalServiceTest {
         assertNotNull(deepVerify);
         assertEquals(Boolean.TRUE, deepVerify.get("enabled"));
         assertEquals(2, deepVerify.get("maxItems"));
+        assertNull(deepVerify.get("timeoutPerItemSeconds"));
 
         // 다음 호출 시 커서(20) 이후의 p3(30)만 전송하고, 끝 도달 후 0으로 리셋된다.
         service.submitTarget(seeded, false);
