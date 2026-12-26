@@ -90,6 +90,7 @@ public class CampusMapVerifyHandler implements DataVerifyHandler {
                 + "2. 출처 우선순위: 최신 입점·폐점·이전·리모델링 공지 > 공식 안내 페이지(/inu/642/subview.do, /gradpadm/5740/subview.do, inucoop.com 등). 게시일(published_at)이 더 최신인 출처를 우선하세요.\n"
                 + "3. 기존 항목(currentItems)의 명칭, 위치(locationLabel), 호실(roomNumber), 전화번호(phone)가 달라졌으면 UPDATE를 제안하세요.\n"
                 + "4. 폐점·대체 확인: 이전 상호로 검색 결과가 없거나 오래된 글만 나오면 옛 상호를 반복 검색하지 말고 해당 건물의 최신 공식 입점/복지시설 목록(/inu/642/subview.do, inucoop.com 등)을 확인하세요. 기존 항목이 그 건물의 공식 입점 목록에서 빠져 있으면 ARCHIVE(또는 같은 위치의 신규 매장으로 대체되었으면 UPDATE)를 제안하고, quote에는 해당 건물의 현재 공식 목록 줄을 그대로 인용하세요.\n"
+                + "   단, /inu/642/subview.do와 inucoop.com은 식당·카페·편의점 목록이므로 원래 등재되지 않는 RESTROOM(학생 휴게실)과 TUMBLER(텀블러 세척기)는 해당 목록에 없다는 이유만으로 ARCHIVE 제안하지 마세요(명시적인 철거·폐쇄 공지가 있을 때만 ARCHIVE).\n"
                 + "5. 영문·악센트 상호는 한글 표기(예: Café Dream↔카페드림, CAFÉ-ING↔카페잉, PALGONG TEA↔팔공티, Grazie↔그라찌에)도 함께 검색해 대조하세요.\n"
                 + "6. currentItems에 없는 신규 시설·매장은 CREATE로 제안하고, buildingHint에 호관명(예: '11호관', '29호관')을 적으세요.\n"
                 + "7. recommendation 판정 규칙:\n"
