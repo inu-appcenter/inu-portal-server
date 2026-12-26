@@ -39,7 +39,6 @@ public class CampusMapVerifyHandler implements DataVerifyHandler {
     public static final String RECOMMENDATION_FIELD = "recommendation";
 
     private static final Set<CampusPlaceCategory> VERIFIABLE_CATEGORIES = Set.of(
-            CampusPlaceCategory.BUILDING,
             CampusPlaceCategory.RESTROOM,
             CampusPlaceCategory.CAFE,
             CampusPlaceCategory.RESTAURANT,
@@ -63,7 +62,7 @@ public class CampusMapVerifyHandler implements DataVerifyHandler {
         Map<String, Object> properties = new LinkedHashMap<>();
         properties.put("category", Map.of(
                 "type", "string",
-                "enum", List.of("BUILDING", "RESTROOM", "CAFE", "RESTAURANT", "CONVENIENCE_STORE", "TUMBLER", "ETC")
+                "enum", List.of("RESTROOM", "CAFE", "RESTAURANT", "CONVENIENCE_STORE", "TUMBLER", "ETC")
         ));
         properties.put("name", Map.of("type", "string", "minLength", 1, "maxLength", 100));
         properties.put("locationLabel", Map.of("type", "string", "minLength", 1, "maxLength", 100));
@@ -86,7 +85,7 @@ public class CampusMapVerifyHandler implements DataVerifyHandler {
     @Override
     public String instructions() {
         return "인천대학교 공식 웹페이지와 최신 공지·외부 공식 사이트(생협 등)를 확인해 캠퍼스맵 항목(currentItems)과 대조하세요.\n"
-                + "1. 대상은 캠퍼스맵 전체 카테고리(BUILDING, RESTROOM, CAFE, RESTAURANT, CONVENIENCE_STORE, TUMBLER, ETC)입니다. 서점·은행·우체국·안경점·미용실 등 비관리 업종은 제외하세요.\n"
+                + "1. 대상은 비건물 카테고리(RESTROOM, CAFE, RESTAURANT, CONVENIENCE_STORE, TUMBLER, ETC)입니다. 건물(BUILDING) 본체·층별 호실·대표 전화·좌표는 공식 캠퍼스맵(739) 자동 동기화로 별도 관리하므로 제외하고, 서점·은행·우체국·안경점·미용실 등 비관리 업종도 제외하세요.\n"
                 + "2. 출처 우선순위: 최신 입점·폐점·이전·리모델링 공지 > 공식 안내 페이지(/inu/642/subview.do, /gradpadm/5740/subview.do, inucoop.com 등). 게시일(published_at)이 더 최신인 출처를 우선하세요.\n"
                 + "3. 기존 항목(currentItems)의 명칭, 위치(locationLabel), 호실(roomNumber), 전화번호(phone)가 달라졌으면 UPDATE를 제안하세요.\n"
                 + "4. 기존 항목이 공식 목록에서 사라지고 다른 시설로 대체되었으면 UPDATE 또는 ARCHIVE를 제안하세요.\n"
@@ -229,9 +228,22 @@ public class CampusMapVerifyHandler implements DataVerifyHandler {
         payload.put("roomNumber", roomNumber);
         payload.put("latitude", lat != null ? lat : place.getLatitude());
         payload.put("longitude", lng != null ? lng : place.getLongitude());
+        List<String> imageUrls = place.getImageUrls();
+        if (values.containsKey("imageUrls") && values.get("imageUrls") instanceof List<?> rawImages) {
+            List<String> parsedImages = rawImages.stream()
+                    .filter(String.class::isInstance)
+                    .map(String.class::cast)
+                    .map(String::trim)
+                    .filter(s -> s.startsWith("http://") || s.startsWith("https://") || (s.startsWith("/") && !s.startsWith("//")))
+                    .toList();
+            if (!parsedImages.isEmpty()) {
+                imageUrls = parsedImages;
+            }
+        }
+
         payload.put("attributes", attrs);
         payload.put("note", place.getNote());
-        payload.put("imageUrls", place.getImageUrls());
+        payload.put("imageUrls", imageUrls);
         payload.put("editSummary", summary);
 
         CampusPlaceUpdateRequest req = objectMapper.convertValue(payload, CampusPlaceUpdateRequest.class);

@@ -9,9 +9,11 @@ import kr.inuappcenterportal.inuportal.domain.dataverify.dto.DataProposalRespons
 import kr.inuappcenterportal.inuportal.domain.dataverify.dto.DataVerificationTargetResponseDto;
 import kr.inuappcenterportal.inuportal.domain.dataverify.dto.DataVerificationTargetUpdateRequestDto;
 import kr.inuappcenterportal.inuportal.domain.dataverify.dto.DataVerifyTriggerRequestDto;
+import kr.inuappcenterportal.inuportal.domain.dataverify.dto.OfficialCampusMapSyncResultDto;
 import kr.inuappcenterportal.inuportal.domain.dataverify.enums.DataProposalConfidence;
 import kr.inuappcenterportal.inuportal.domain.dataverify.enums.DataProposalStatus;
 import kr.inuappcenterportal.inuportal.domain.dataverify.service.DataVerificationService;
+import kr.inuappcenterportal.inuportal.domain.dataverify.service.InuCampusMapApiSyncService;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
 import kr.inuappcenterportal.inuportal.global.dto.ResponseDto;
 import lombok.RequiredArgsConstructor;
@@ -39,6 +41,7 @@ import java.util.Map;
 public class AdminDataProposalController {
 
     private final DataVerificationService dataVerificationService;
+    private final InuCampusMapApiSyncService inuCampusMapApiSyncService;
 
     @Operation(summary = "데이터 검증 제안 목록 조회")
     @GetMapping("/data-proposals")
@@ -131,6 +134,17 @@ public class AdminDataProposalController {
         Map<String, Object> result = dataVerificationService.triggerByTargetKey(request.getTargetKey().trim(), force);
         return ResponseEntity.status(HttpStatus.ACCEPTED)
                 .body(ResponseDto.of(result, "데이터 검증 잡 요청 성공"));
+    }
+
+    @Operation(summary = "공식 캠퍼스맵(739) 수동 동기화")
+    @PostMapping("/data-verify/campus-map/sync-official")
+    public ResponseEntity<ResponseDto<OfficialCampusMapSyncResultDto>> syncOfficialCampusMap(
+            @AuthenticationPrincipal Member admin
+    ) {
+        return ResponseEntity.ok(ResponseDto.of(
+                inuCampusMapApiSyncService.syncOfficialCampusMap(admin),
+                "공식 캠퍼스맵 동기화 완료"
+        ));
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
