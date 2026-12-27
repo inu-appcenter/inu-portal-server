@@ -4,7 +4,6 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import jakarta.annotation.PostConstruct;
 import jakarta.transaction.Transactional;
 import kr.inuappcenterportal.inuportal.domain.weather.dto.WeatherResponseDto;
 import kr.inuappcenterportal.inuportal.global.exception.ex.MyErrorCode;
@@ -14,7 +13,11 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
@@ -28,23 +31,82 @@ import reactor.core.publisher.Mono;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.StringReader;
+import java.net.URI;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
 import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class WeatherService {
+    private static final String DEFAULT_BASE_URL = "https://apis.data.go.kr";
+    private static final String SKY_API_PATH = "/1360000/VilageFcstInfoService_2.0/getUltraSrtFcst";
+    private static final String TEMPERATURE_API_PATH = "/1360000/VilageFcstInfoService_2.0/getUltraSrtNcst";
+    private static final String DUST_API_PATH = "/B552584/ArpltnInforInqireSvc/getCtprvnRltmMesureDnsty";
+    private static final String DAY_API_PATH = "/B090041/openapi/service/RiseSetInfoService/getAreaRiseSetInfo";
+
     private final WebClient webClient;
     private final RedisService redisService;
+    private final Environment env;
+
     @Value("${weatherKey}")
     private String weatherKey;
 
+    @Value("${weather.api.base-url:}")
+    private String weatherApiBaseUrl = "";
+
+    @Value("${bus.api.base-url:https://apis.data.go.kr}")
+    private String busApiBaseUrl = DEFAULT_BASE_URL;
+
+    @Value("${weather.api.proxy-secret:}")
+    private String weatherApiProxySecret = "";
+
+    @Value("${bus.api.proxy-secret:}")
+    private String busApiProxySecret = "";
+
     private final String x = "54";
     private final String y = "123";
+
+    String resolveBaseUrl() {
+        String candidate = (weatherApiBaseUrl != null && !weatherApiBaseUrl.isBlank())
+                ? weatherApiBaseUrl
+                : busApiBaseUrl;
+        if (candidate == null || candidate.isBlank()) {
+            return DEFAULT_BASE_URL;
+        }
+        String trimmed = candidate.trim();
+        return trimmed.endsWith("/") ? trimmed.substring(0, trimmed.length() - 1) : trimmed;
+    }
+
+    String resolveProxySecret() {
+        if (weatherApiProxySecret != null && !weatherApiProxySecret.isBlank()) {
+            return weatherApiProxySecret.trim();
+        }
+        if (busApiProxySecret != null && !busApiProxySecret.isBlank()) {
+            return busApiProxySecret.trim();
+        }
+        return "";
+    }
+
+    String buildApiUrl(String path, String query) {
+        return resolveBaseUrl() + path + "?" + query;
+    }
+
+    private String executeGet(String url) {
+        WebClient.RequestHeadersSpec<?> req = webClient.get().uri(URI.create(url));
+        String proxySecret = resolveProxySecret();
+        if (!proxySecret.isBlank()) {
+            req = req.header("X-Proxy-Secret", proxySecret);
+        }
+        return req.retrieve()
+                .onStatus(HttpStatusCode::is4xxClientError, clientResponse -> Mono.just(new MyException(MyErrorCode.WEATHER_REQUEST_ERROR)))
+                .bodyToMono(String.class)
+                .block(Duration.ofSeconds(15));
+    }
 
     @Scheduled(cron = "0 35 * * * *")
     @SchedulerLock(
@@ -83,8 +145,12 @@ public class WeatherService {
     }
 
 
-    @PostConstruct
+    @Async("crawlerExecutor")
+    @EventListener(ApplicationReadyEvent.class)
     public void initWeather() {
+        if (env != null && Arrays.asList(env.getActiveProfiles()).contains("test")) {
+            return;
+        }
         try {
             getDayData();
         } catch (Exception e) {
@@ -119,15 +185,15 @@ public class WeatherService {
         LocalDateTime t = LocalDateTime.now().minusMinutes(30);
 
 
-        String url = "http://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getUltraSrtFcst"+
-                "?ServiceKey="+weatherKey+
+        String url = buildApiUrl(SKY_API_PATH,
+                "ServiceKey="+weatherKey+
                 "&pageNo=1"+
                 "&numOfRows=20"+
                 "&dataType=JSON"+
                 "&base_date=" + t.format(DateTimeFormatter.ofPattern("yyyyMMdd"))
                 + "&base_time=" + t.format(DateTimeFormatter.ofPattern("HHmm"))
                 + "&nx=" + x
-                + "&ny=" + y;
+                + "&ny=" + y);
 
         JsonArray itemList = getJsonData(url);
         String sky = "";
@@ -177,15 +243,15 @@ public class WeatherService {
     @Transactional
     public void getTemperature(){
         LocalDateTime t = LocalDateTime.now();
-        String url = "http://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getUltraSrtNcst"+
-                "?ServiceKey="+weatherKey+
+        String url = buildApiUrl(TEMPERATURE_API_PATH,
+                "ServiceKey="+weatherKey+
                 "&pageNo=1"+
                 "&numOfRows=10"+
                 "&dataType=JSON"+
                 "&base_date=" + t.format(DateTimeFormatter.ofPattern("yyyyMMdd"))
                 + "&base_time=" + t.format(DateTimeFormatter.ofPattern("HHmm"))
                 + "&nx=" + x
-                + "&ny=" + y;
+                + "&ny=" + y);
 
         JsonArray itemList = getJsonData(url);
 
@@ -228,15 +294,19 @@ public class WeatherService {
 
     @Transactional
     public void getDust(){
-        String url = "http://apis.data.go.kr/B552584/ArpltnInforInqireSvc/getCtprvnRltmMesureDnsty"+
-                "?serviceKey="+weatherKey+
+        String url = buildApiUrl(DUST_API_PATH,
+                "serviceKey="+weatherKey+
                 "&returnType=json"+
                 "&numOfRows=100"+
                 "&pageNo=1"+
                 "&sidoName=%EC%9D%B8%EC%B2%9C"+
-                "&ver=1.0";
+                "&ver=1.0");
 
         JsonObject item = getSongdoInformation(url);
+        if (item == null) {
+            log.warn("송도 미세먼지 측정소 데이터를 찾지 못했습니다.");
+            return;
+        }
         String pm10Value = "-1";
         String pm10Grade = "보통";
         String pm25Value = "-1";
@@ -283,12 +353,7 @@ public class WeatherService {
 
 
     public JsonObject getSongdoInformation(String url) {
-        String result = webClient.get()
-                .uri(url)
-                .retrieve()
-                .onStatus(HttpStatusCode::is4xxClientError, clientResponse -> Mono.just(new MyException(MyErrorCode.WEATHER_REQUEST_ERROR)))
-                .bodyToMono(String.class)
-                .block(Duration.ofSeconds(15));
+        String result = executeGet(url);
         JsonArray itemList;
         try {
             JsonObject jsonObject = JsonParser.parseString(result).getAsJsonObject();
@@ -308,12 +373,7 @@ public class WeatherService {
     }
 
     public JsonArray getJsonData(String url){
-        String result = webClient.get()
-                .uri(url)
-                .retrieve()
-                .onStatus(HttpStatusCode::is4xxClientError, clientResponse -> Mono.just(new MyException(MyErrorCode.WEATHER_REQUEST_ERROR)))
-                .bodyToMono(String.class)
-                .block(Duration.ofSeconds(15));
+        String result = executeGet(url);
         try {
             JsonObject jsonObject = JsonParser.parseString(result).getAsJsonObject();
             JsonObject body = jsonObject.getAsJsonObject("response").getAsJsonObject("body");
@@ -328,16 +388,11 @@ public class WeatherService {
     @Transactional
     public void getDayData(){
         LocalDateTime t = LocalDateTime.now();
-        String url = "http://apis.data.go.kr/B090041/openapi/service/RiseSetInfoService/getAreaRiseSetInfo" +
-                "?location=%EC%9D%B8%EC%B2%9C"+
+        String url = buildApiUrl(DAY_API_PATH,
+                "location=%EC%9D%B8%EC%B2%9C"+
                 "&locdate="+t.format(DateTimeFormatter.ofPattern("yyyyMMdd"))+
-                "&serviceKey="+weatherKey;
-        String result = webClient.get()
-                .uri(url)
-                .retrieve()
-                .onStatus(HttpStatusCode::is4xxClientError, clientResponse -> Mono.just(new MyException(MyErrorCode.WEATHER_REQUEST_ERROR)))
-                .bodyToMono(String.class)
-                .block(Duration.ofSeconds(15));
+                "&serviceKey="+weatherKey);
+        String result = executeGet(url);
         try {
             DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
             DocumentBuilder builder = factory.newDocumentBuilder();
