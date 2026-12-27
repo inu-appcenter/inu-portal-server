@@ -48,6 +48,11 @@ public class CommunityBotService {
 
     public static final String FLAG_POST_ENABLED = "COMMUNITY_BOT_POST_ENABLED";
     public static final String FLAG_REPLY_ENABLED = "COMMUNITY_BOT_REPLY_ENABLED";
+    public static final String FLAG_AI_POST_ENABLED = "COMMUNITY_AI_POST_ENABLED";
+    public static final String OFFICIAL_AI_BOT_CODE = "official_torch_ai";
+    private static final String OFFICIAL_AI_STUDENT_ID = "bot_torch_ai";
+    private static final String OFFICIAL_AI_NICKNAME = "횃불이 AI";
+    private static final long OFFICIAL_AI_FIRE_ID = -2L;
     private static final String BOT_STUDENT_ID_PREFIX = "bot_";
 
     private record DefaultPersonaSpec(
@@ -303,7 +308,8 @@ public class CommunityBotService {
     public Map<String, Boolean> getBotFeatureFlags() {
         return Map.of(
                 "postEnabled", featureFlagService.isEnabled(FLAG_POST_ENABLED),
-                "replyEnabled", featureFlagService.isEnabled(FLAG_REPLY_ENABLED)
+                "replyEnabled", featureFlagService.isEnabled(FLAG_REPLY_ENABLED),
+                "aiPostEnabled", featureFlagService.isEnabled(FLAG_AI_POST_ENABLED)
         );
     }
 
@@ -355,8 +361,22 @@ public class CommunityBotService {
 
     @Transactional
     public Long createInternalPost(InternalPostRequest request) throws NoSuchAlgorithmException, IOException {
+        String code = request.getPersonaCode() == null ? "" : request.getPersonaCode().trim();
+        if (OFFICIAL_AI_BOT_CODE.equals(code)) {
+            featureFlagService.requireEnabled(FLAG_AI_POST_ENABLED);
+            Member aiMember = getOrCreateOfficialAiMember();
+            PostDto dto = PostDto.builder()
+                    .title(request.getTitle().trim())
+                    .content(request.getContent().trim())
+                    .category(request.getCategory().trim())
+                    .anonymous(false)
+                    .build();
+            Long postId = postService.savePost(aiMember, dto, null);
+            log.info("community_ai_post created code={} postId={} category={}", code, postId, dto.getCategory());
+            return postId;
+        }
         featureFlagService.requireEnabled(FLAG_POST_ENABLED);
-        CommunityBotProfile bot = requireEnabledBot(request.getPersonaCode());
+        CommunityBotProfile bot = requireEnabledBot(code);
         PostDto dto = PostDto.builder()
                 .title(request.getTitle().trim())
                 .content(request.getContent().trim())
@@ -366,6 +386,18 @@ public class CommunityBotService {
         Long postId = postService.savePost(bot.getMember(), dto, null);
         log.info("community_bot_post created code={} postId={} category={}", bot.getCode(), postId, dto.getCategory());
         return postId;
+    }
+
+    private Member getOrCreateOfficialAiMember() {
+        return memberRepository.findByStudentId(OFFICIAL_AI_STUDENT_ID).orElseGet(() -> {
+            Member member = Member.builder()
+                    .studentId(OFFICIAL_AI_STUDENT_ID)
+                    .roles(new java.util.ArrayList<>(List.of("ROLE_USER")))
+                    .build();
+            member.setMemberType(MemberType.BOT);
+            member.completeOnboarding(OFFICIAL_AI_NICKNAME, OFFICIAL_AI_FIRE_ID, null, null, null, false);
+            return memberRepository.save(member);
+        });
     }
 
     @Transactional

@@ -73,6 +73,14 @@ public class AdminCommunityBotController {
         return ResponseEntity.ok(ResponseDto.of(agentCommunityBotClient.triggerReply(dryRun), "댓글 생성 실행 완료"));
     }
 
+    @Operation(summary = "횃불이 AI 자율 이슈 스캔 및 발행 실행")
+    @PostMapping("/trigger-ai-curate")
+    public ResponseEntity<ResponseDto<Map<String, Object>>> triggerAiCurate(
+            @RequestParam(defaultValue = "false") boolean dryRun
+    ) {
+        return ResponseEntity.ok(ResponseDto.of(agentCommunityBotClient.triggerAiCurate(dryRun), "횃불이 AI 이슈 스캔 완료"));
+    }
+
     @Operation(summary = "커뮤니티 봇 설정 수정")
     @PutMapping("/{botId}")
     public ResponseEntity<ResponseDto<BotAdminResponse>> updateBot(
