@@ -222,7 +222,7 @@ public class ReplyService {
                     List<ReReplyResponseDto> reReplies = getReReplies(replies,reply,likedReplyIds,post,member, finalBlockedMemberIds);
                     boolean isLiked = likedReplyIds.contains(reply.getId());
                     String writer = writerName(reply,post);
-                    long fireId = writer.equals("(알수없음)") ? 13 : reply.getMember().getFireId();
+                    long fireId = resolveReplyFireId(reply, writer);
                     return ReplyResponseDto.of(reply, writer, fireId, isLiked, hasAuthority(member, reply), reReplies);
                 })
                 .collect(Collectors.toList());
@@ -235,7 +235,7 @@ public class ReplyService {
                 .map(reReply -> {
                     boolean isLiked = likedReplyIds.contains(reReply.getId());
                     String writer = writerName(reReply,post);
-                    long fireId = writer.equals("(알수없음)") ? 13 : reReply.getMember().getFireId();
+                    long fireId = resolveReplyFireId(reReply, writer);
                     return ReReplyResponseDto.of(reReply, writer, fireId, isLiked, hasAuthority(member, reReply));
                 }).collect(Collectors.toList());
     }
@@ -256,17 +256,27 @@ public class ReplyService {
         if(reply.getMember()==null){
             return "(알수없음)";
         }
-        if (reply.getAnonymous()) {
+        if (Boolean.TRUE.equals(reply.getAnonymous())) {
              if(reply.getMember().equals(post.getMember())){
-                 return "횃불이(글쓴이)";
+                 return "익명(글쓴이)";
              }
              else {
-                 return  "횃불이" + reply.getNumber();
+                 return  "익명" + reply.getNumber();
              }
         }
         else{
             return reply.getMember().getNickname();
         }
+    }
+
+    private long resolveReplyFireId(Reply reply, String writer) {
+        if (writer.equals("(알수없음)") || writer.equals("(삭제됨)") || reply.getMember() == null) {
+            return 13L;
+        }
+        if (Boolean.TRUE.equals(reply.getAnonymous())) {
+            return -1L;
+        }
+        return reply.getMember().getFireId();
     }
 
 
@@ -286,7 +296,7 @@ public class ReplyService {
                 .filter(reply -> reply.getMember() == null || !finalBlockedMemberIds.contains(reply.getMember().getId())) // 차단 필터
                 .map(reply -> {
             String writer = writerName(reply,post);
-            long fireId = writer.equals("(알수없음)")||writer.equals("(삭제됨)")?13: reply.getMember().getFireId();
+            long fireId = resolveReplyFireId(reply, writer);
             boolean isLiked = likedReplyIds.contains(reply.getId());
             boolean hasAuthority = hasAuthority(member,reply);
             return ReReplyResponseDto.of(reply,writer,fireId, isLiked,hasAuthority);

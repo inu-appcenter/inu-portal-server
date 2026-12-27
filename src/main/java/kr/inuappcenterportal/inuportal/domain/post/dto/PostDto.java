@@ -23,7 +23,7 @@ public class PostDto {
     @Size(max = 2000)
     private String content;
 
-    @Schema(description = "카테고리", allowableValues = {"자유게시판","수강신청","장학금","학산도서관","기숙사"})
+    @Schema(description = "카테고리", allowableValues = {"자유게시판","정보게시판","기숙사","새내기게시판"})
     @NotBlank
     private String category;
 

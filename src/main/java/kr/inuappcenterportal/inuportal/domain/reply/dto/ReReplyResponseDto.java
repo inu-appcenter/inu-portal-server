@@ -52,7 +52,7 @@ public class ReReplyResponseDto {
         return ReReplyResponseDto.builder()
                 .id(reReply.getId())
                 .writer(writer)
-                .fireId(reReply.getAnonymous() ? 1L : fireId)
+                .fireId(Boolean.TRUE.equals(reReply.getAnonymous()) && reReply.getMember() != null && !Boolean.TRUE.equals(reReply.getIsDeleted()) ? -1L : fireId)
                 .content(reReply.getIsDeleted()?"삭제된 댓글입니다.":reReply.getContent())
                 .like(reReply.getGood())
                 .createDate(reReply.getCreateDate().format(DateTimeFormatter.ofPattern("yyyy.MM.dd HH:mm:ss")))

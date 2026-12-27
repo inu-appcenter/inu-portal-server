@@ -84,11 +84,19 @@ public class CampusPlaceService {
                 .toList();
     }
 
+    public static final String DEFAULT_SYSTEM_NICKNAME = "인천대 공식 캠퍼스맵";
+
     @Transactional
     public CampusPlaceResponse createPlace(Member author, CampusPlaceCreateRequest req) {
-        String nickname = resolveNickname(author);
-        Long authorId = author != null ? author.getId() : null;
+        return createPlaceInternal(author != null ? author.getId() : null, resolveNickname(author), req);
+    }
 
+    @Transactional
+    public CampusPlaceResponse createPlaceBySystem(String systemNickname, CampusPlaceCreateRequest req) {
+        return createPlaceInternal(null, resolveSystemNickname(systemNickname), req);
+    }
+
+    private CampusPlaceResponse createPlaceInternal(Long authorId, String nickname, CampusPlaceCreateRequest req) {
         CampusPlace place = CampusPlace.builder()
                 .category(req.getCategory())
                 .campus(req.getCampus())
@@ -126,11 +134,18 @@ public class CampusPlaceService {
 
     @Transactional
     public CampusPlaceResponse updatePlace(Member author, Long placeId, CampusPlaceUpdateRequest req) {
+        return updatePlaceInternal(author != null ? author.getId() : null, resolveNickname(author), placeId, req);
+    }
+
+    @Transactional
+    public CampusPlaceResponse updatePlaceBySystem(String systemNickname, Long placeId, CampusPlaceUpdateRequest req) {
+        return updatePlaceInternal(null, resolveSystemNickname(systemNickname), placeId, req);
+    }
+
+    private CampusPlaceResponse updatePlaceInternal(Long authorId, String nickname, Long placeId, CampusPlaceUpdateRequest req) {
         CampusPlace place = findPlaceOrThrow(placeId);
         verifyBaseVersion(place, req.getBaseVersion());
 
-        String nickname = resolveNickname(author);
-        Long authorId = author != null ? author.getId() : null;
         Map<String, Object> beforeSnapshot = diffCalculator.toSnapshot(place);
 
         place.applyUpdate(
@@ -464,5 +479,12 @@ public class CampusPlaceService {
             return "학우";
         }
         return member.getNickname();
+    }
+
+    private String resolveSystemNickname(String systemNickname) {
+        if (systemNickname == null || systemNickname.isBlank()) {
+            return DEFAULT_SYSTEM_NICKNAME;
+        }
+        return systemNickname.trim();
     }
 }

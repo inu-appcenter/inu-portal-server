@@ -19,6 +19,8 @@ services:
       ELASTICSEARCH_URIS: http://elasticsearch:9200
       BUS_API_BASE_URL: ${BUS_API_BASE_URL:-https://apis.data.go.kr}
       BUS_API_PROXY_SECRET: ${BUS_API_PROXY_SECRET:-}
+      WEATHER_API_BASE_URL: ${WEATHER_API_BASE_URL:-}
+      WEATHER_API_PROXY_SECRET: ${WEATHER_API_PROXY_SECRET:-}
     ports:
       - "8086:8086"
     volumes:
@@ -30,6 +32,7 @@ services:
       - elasticsearch
     networks:
       - intip-network
+      - monitoring
     working_dir: /intip
 
 

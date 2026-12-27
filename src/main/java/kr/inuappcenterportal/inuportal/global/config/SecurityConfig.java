@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import kr.inuappcenterportal.inuportal.global.exception.CustomAccessDeniedHandler;
 import kr.inuappcenterportal.inuportal.global.exception.CustomAuthenticationEntryPoint;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -50,18 +51,22 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/friends/invite/*").permitAll()
                         // 시간 맞추기 참여 링크도 비로그인 상태에서 미리보기가 가능해야 한다.
                         .requestMatchers(HttpMethod.GET, "/api/schedule-polls/join/*").permitAll()
-                        .requestMatchers("/swagger", "/swagger-ui.html", "/swagger-ui/**", "/api-docs", "/api-docs/**", "/v3/api-docs/**", "/images/**", "/actuator/**", "/ws-chat/**", "/api/search", "/api/search/unified", "/api/notices", "/api/notices/**", "/api/schedules", "/api/schedules/**", "/mcp", "/mcp/**", "/api/mcp", "/api/mcp/**", "/error").permitAll()
+                        // 관리 포트(8081)는 외부에 공개하지 않으므로 수집용 prometheus만 인증 없이 허용한다.
+                        .requestMatchers(EndpointRequest.to("prometheus")).permitAll()
+                        .requestMatchers("/swagger", "/swagger-ui.html", "/swagger-ui/**", "/api-docs", "/api-docs/**", "/v3/api-docs/**", "/images/**", "/ws-chat/**", "/api/search", "/api/search/unified", "/api/notices", "/api/notices/**", "/api/schedules", "/api/schedules/**", "/mcp", "/mcp/**", "/api/mcp", "/api/mcp/**", "/error").permitAll()
 
                         // 공통 GET 허용 설정
                         .requestMatchers(HttpMethod.GET, "/api/posts/**", "/api/posts", "/api/cafeterias", "/api/weathers", "/api/buses/**", "/api/buses", "/api/councilNotices", "/api/councilNotices/**", "/api/petitions", "/api/petitions/**", "/api/reservations/quantity/**", "/api/directory", "/api/directory/**", "/api/categories/**", "/api/images/**", "/api/books/**", "/api/items/**", "/api/lost/**", "/api/clubs", "/api/clubs/**", "/api/feature-flags", "/api/semesters", "/api/search/unified", "/api/departments", "/api/course-offerings", "/api/course-offerings/**", "/api/syllabus", "/api/syllabus/**", "/api/campus-map/places", "/api/campus-map/places/**").permitAll()
 
 
-                        // 인증 없이 접근 가능한 POST 설정
-                        .requestMatchers(HttpMethod.POST, "/api/members/login", "/api/members/refresh", "/api/members/freshman-login", "/api/tokens", "/api/logs/**", "/api/agent/chat", "/api/agent/chat/stream", "/mcp", "/mcp/**", "/api/mcp", "/api/mcp/**").permitAll()
+                        // 인증 없이 접근 가능한 GET/POST 설정 (내부 API는 컨트롤러에서 X-Internal-Secret으로 직접 검증)
+                        .requestMatchers(HttpMethod.GET, "/internal/community/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/members/login", "/api/members/refresh", "/api/members/freshman-login", "/api/tokens", "/api/logs/**", "/api/agent/chat", "/api/agent/chat/stream", "/internal/push/agent", "/internal/data-proposals/callback", "/internal/community/**", "/mcp", "/mcp/**", "/api/mcp", "/api/mcp/**").permitAll()
 
 
                         // ADMIN 권한 전용 설정
                         .requestMatchers(HttpMethod.POST, "/api/directory/sync", "/api/directory/sources/sync", "/api/directory/college-office-contacts/sync", "/api/semesters/sync", "/api/courses/sync", "/api/course-offerings/sync", "/api/course-offerings/legacy", "/api/syllabus", "/api/search/admin/**", "/api/campus-map/admin/**").hasRole("ADMIN")
+                        .requestMatchers("/api/admin/data-proposals/**", "/api/admin/data-verify/**", "/api/admin/community-bots/**", "/api/admin/categories", "/api/admin/categories/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/logs/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/api/suggestions/*/status").hasRole("ADMIN")
                         .requestMatchers("/api/members/all", "/api/reports", "/api/images", "/api/images/**", "/api/categories", "/api/councilNotices", "/api/councilNotices/**", "/api/books/**", "/api/items/**", "/api/lost/**", "/api/clubs/**", "/api/tokens/admin/**", "/api/admin/feature-flags/**", "/api/admin/stats", "/api/admin/stats/**", "/api/search/admin/**").hasRole("ADMIN")

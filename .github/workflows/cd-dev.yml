@@ -156,6 +156,8 @@ jobs:
               --shm-size=2gb \
               -p 8104:8080 \
               -e TZ=Asia/Seoul \
+              -e SERVER_SHUTDOWN=graceful \
+              -e SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE=15s \
               -e ELASTICSEARCH_URIS="http://intip-elasticsearch:9200" \
               -e COURSE_OVERVIEW_DIRECTORY=/intip/overviews \
               -e COURSE_OVERVIEW_FILENAME_PATTERN='course-offering-{year}-{term-code}.xlsx' \
@@ -166,9 +168,14 @@ jobs:
               -e SCHOOL_API_COURSE_TIMETABLE_PATH="${{ secrets.SCHOOL_API_COURSE_TIMETABLE_PATH }}" \
               -e BUS_API_BASE_URL="${{ secrets.BUS_API_BASE_URL }}" \
               -e BUS_API_PROXY_SECRET="${{ secrets.BUS_API_PROXY_SECRET }}" \
+              -e WEATHER_API_BASE_URL="${{ secrets.WEATHER_API_BASE_URL }}" \
+              -e WEATHER_API_PROXY_SECRET="${{ secrets.WEATHER_API_PROXY_SECRET }}" \
               -v ${{ secrets.MOUNT_PATH }}:/intip \
               -v ${{ secrets.MOUNT_PATH }}-dev:/intip-dev \
               --name ${{ secrets.APPLICATION_NAME }}-dev ${{ secrets.USERNAME }}/${{ secrets.PROJECT_NAME }}:dev
+
+            # Prometheus가 intip-dev:8081로 수집할 수 있게 모니터링 네트워크에 연결
+            docker network connect --alias intip-dev appcenter-server-metric-monitoring_monitoring ${{ secrets.APPLICATION_NAME }}-dev
 
             # 새 컨테이너가 뜬 뒤 이전 dev 이미지만 삭제
             # 다른 프로젝트가 같은 서버를 쓰므로 docker image prune(서버 전체 정리)은 쓰지 않음

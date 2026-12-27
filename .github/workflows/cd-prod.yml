@@ -130,6 +130,8 @@ jobs:
             export KIBANA_URL=${{ secrets.KIBANA_URL }}
             export BUS_API_BASE_URL="${{ secrets.BUS_API_BASE_URL }}"
             export BUS_API_PROXY_SECRET="${{ secrets.BUS_API_PROXY_SECRET }}"
+            export WEATHER_API_BASE_URL="${{ secrets.WEATHER_API_BASE_URL }}"
+            export WEATHER_API_PROXY_SECRET="${{ secrets.WEATHER_API_PROXY_SECRET }}"
 
             rm -f ${{ secrets.MOUNT_PATH }}/instagram-2gisik-scrapping/chrome-profile/SingletonLock || true
             chmod -R 777 ${{ secrets.MOUNT_PATH }}/instagram-2gisik-scrapping/chrome-profile || true
