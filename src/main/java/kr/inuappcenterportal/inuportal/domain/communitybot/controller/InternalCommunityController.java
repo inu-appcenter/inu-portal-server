@@ -42,6 +42,16 @@ public class InternalCommunityController {
         this.internalSecret = internalSecret == null ? "" : internalSecret.trim();
     }
 
+    @GetMapping("/flags")
+    public ResponseEntity<?> getFlags(
+            @RequestHeader(value = "X-Internal-Secret", defaultValue = "") String providedSecret
+    ) {
+        if (!isAuthorized(providedSecret)) {
+            return unauthorized();
+        }
+        return ResponseEntity.ok(Map.of("ok", true, "data", communityBotService.getBotFeatureFlags()));
+    }
+
     @GetMapping("/bots")
     public ResponseEntity<?> getActiveBots(
             @RequestHeader(value = "X-Internal-Secret", defaultValue = "") String providedSecret

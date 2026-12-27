@@ -300,6 +300,13 @@ public class CommunityBotService {
         reply.onDelete();
     }
 
+    public Map<String, Boolean> getBotFeatureFlags() {
+        return Map.of(
+                "postEnabled", featureFlagService.isEnabled(FLAG_POST_ENABLED),
+                "replyEnabled", featureFlagService.isEnabled(FLAG_REPLY_ENABLED)
+        );
+    }
+
     public List<BotConfigResponse> getActiveBotConfigs() {
         LocalDateTime startOfDay = LocalDate.now().atStartOfDay();
         return botRepository.findAllEnabledWithMember().stream()
