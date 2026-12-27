@@ -47,6 +47,11 @@ public class AgentCommunityBotClient {
     }
 
     @SuppressWarnings("unchecked")
+    public Map<String, Object> triggerAiCurate(boolean dryRun) {
+        return post("/internal/community-bot/trigger-ai-curate", dryRun);
+    }
+
+    @SuppressWarnings("unchecked")
     private Map<String, Object> post(String path, boolean dryRun) {
         if (!isConfigured()) {
             throw new IllegalStateException("agent.server.base-url, agent.server.internal-secret 설정이 필요합니다.");
