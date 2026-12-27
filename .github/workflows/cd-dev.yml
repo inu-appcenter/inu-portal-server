@@ -156,6 +156,8 @@ jobs:
               --shm-size=2gb \
               -p 8104:8080 \
               -e TZ=Asia/Seoul \
+              -e SERVER_SHUTDOWN=graceful \
+              -e SPRING_LIFECYCLE_TIMEOUT_PER_SHUTDOWN_PHASE=15s \
               -e ELASTICSEARCH_URIS="http://intip-elasticsearch:9200" \
               -e COURSE_OVERVIEW_DIRECTORY=/intip/overviews \
               -e COURSE_OVERVIEW_FILENAME_PATTERN='course-offering-{year}-{term-code}.xlsx' \
@@ -166,6 +168,8 @@ jobs:
               -e SCHOOL_API_COURSE_TIMETABLE_PATH="${{ secrets.SCHOOL_API_COURSE_TIMETABLE_PATH }}" \
               -e BUS_API_BASE_URL="${{ secrets.BUS_API_BASE_URL }}" \
               -e BUS_API_PROXY_SECRET="${{ secrets.BUS_API_PROXY_SECRET }}" \
+              -e WEATHER_API_BASE_URL="${{ secrets.WEATHER_API_BASE_URL }}" \
+              -e WEATHER_API_PROXY_SECRET="${{ secrets.WEATHER_API_PROXY_SECRET }}" \
               -v ${{ secrets.MOUNT_PATH }}:/intip \
               -v ${{ secrets.MOUNT_PATH }}-dev:/intip-dev \
               --name ${{ secrets.APPLICATION_NAME }}-dev ${{ secrets.USERNAME }}/${{ secrets.PROJECT_NAME }}:dev
