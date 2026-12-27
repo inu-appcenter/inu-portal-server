@@ -83,4 +83,19 @@ public class FeatureFlagService {
             throw new MyException(MyErrorCode.FEATURE_DISABLED);
         }
     }
+
+    @Transactional
+    public void setEnabled(String key, boolean enabled, String defaultDescription) {
+        String trimmedKey = key.trim();
+        FeatureFlag flag = repository.findByFlagKey(trimmedKey)
+                .orElseGet(() -> repository.save(
+                        FeatureFlag.builder()
+                                .flagKey(trimmedKey)
+                                .enabled(enabled)
+                                .clientVisible(false)
+                                .description(defaultDescription)
+                                .build()
+                ));
+        flag.update(enabled, flag.isClientVisible(), flag.getDescription());
+    }
 }

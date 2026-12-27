@@ -1,11 +1,13 @@
 package kr.inuappcenterportal.inuportal.domain.category.service;
 
 import kr.inuappcenterportal.inuportal.domain.category.dto.AdminCategoryDtos.AdminCategoryResponse;
+import kr.inuappcenterportal.inuportal.domain.category.dto.AdminCategoryDtos.UpdateCategoryBotPolicyRequest;
 import kr.inuappcenterportal.inuportal.domain.category.enums.CategoryType;
 import kr.inuappcenterportal.inuportal.domain.category.model.Category;
 import kr.inuappcenterportal.inuportal.domain.category.repository.CategoryRepository;
 import kr.inuappcenterportal.inuportal.domain.communitybot.model.CommunityBotProfile;
 import kr.inuappcenterportal.inuportal.domain.communitybot.repository.CommunityBotProfileRepository;
+import kr.inuappcenterportal.inuportal.domain.communitybot.service.CommunityPolicyService;
 import kr.inuappcenterportal.inuportal.domain.post.repository.PostRepository;
 import kr.inuappcenterportal.inuportal.global.exception.ex.MyErrorCode;
 import kr.inuappcenterportal.inuportal.global.exception.ex.MyException;
@@ -31,19 +33,26 @@ public class AdminCategoryService {
     private final CategoryRepository categoryRepository;
     private final PostRepository postRepository;
     private final CommunityBotProfileRepository communityBotProfileRepository;
+    private final CommunityPolicyService communityPolicyService;
 
     public List<AdminCategoryResponse> listPostCategories() {
         return categoryRepository.findAllByType(CategoryType.POST).stream()
-                .map(c -> new AdminCategoryResponse(
-                        c.getId(),
-                        c.getCategory(),
-                        postRepository.countByCategoryAndIsDeletedFalse(c.getCategory())
-                ))
+                .map(c -> toResponse(c, postRepository.countByCategoryAndIsDeletedFalse(c.getCategory())))
                 .toList();
     }
 
     @Transactional
     public AdminCategoryResponse createPostCategory(String rawName) {
+        return createPostCategory(rawName, null, null, null);
+    }
+
+    @Transactional
+    public AdminCategoryResponse createPostCategory(
+            String rawName,
+            Boolean botPostEnabled,
+            Boolean aiPostEnabled,
+            String botGuide
+    ) {
         String name = normalizeName(rawName);
         if (categoryRepository.existsByCategoryAndType(name, CategoryType.POST)) {
             throw new MyException(MyErrorCode.USER_DUPLICATE_CATEGORY);
@@ -51,23 +60,36 @@ public class AdminCategoryService {
         Category saved = categoryRepository.save(Category.builder()
                 .category(name)
                 .type(CategoryType.POST)
+                .botPostEnabled(Boolean.TRUE.equals(botPostEnabled))
+                .aiPostEnabled(Boolean.TRUE.equals(aiPostEnabled))
+                .botGuide(botGuide)
                 .build());
-        log.info("admin_category_created id={} name={}", saved.getId(), name);
-        return new AdminCategoryResponse(saved.getId(), saved.getCategory(), 0L);
+        log.info("admin_category_created id={} name={} botPost={} aiPost={}",
+                saved.getId(), name, saved.isBotPostEnabled(), saved.isAiPostEnabled());
+        return toResponse(saved, 0L);
     }
 
     @Transactional
     public AdminCategoryResponse renamePostCategory(Long id, String rawNewName) {
+        return renamePostCategory(id, rawNewName, null, null, null);
+    }
+
+    @Transactional
+    public AdminCategoryResponse renamePostCategory(
+            Long id,
+            String rawNewName,
+            Boolean botPostEnabled,
+            Boolean aiPostEnabled,
+            String botGuide
+    ) {
         Category category = requirePostCategory(id);
         String oldName = category.getCategory();
         String newName = normalizeName(rawNewName);
 
+        category.updateBotPolicy(botPostEnabled, aiPostEnabled, botGuide);
+
         if (oldName.equals(newName)) {
-            return new AdminCategoryResponse(
-                    category.getId(),
-                    oldName,
-                    postRepository.countByCategoryAndIsDeletedFalse(oldName)
-            );
+            return toResponse(category, postRepository.countByCategoryAndIsDeletedFalse(oldName));
         }
         if (categoryRepository.existsByCategoryAndType(newName, CategoryType.POST)) {
             throw new MyException(MyErrorCode.USER_DUPLICATE_CATEGORY);
@@ -76,9 +98,20 @@ public class AdminCategoryService {
         category.changeName(newName);
         int migrated = postRepository.migrateCategories(List.of(oldName), newName);
         replaceBotPreferredCategory(oldName, newName);
+        communityPolicyService.replaceRoundupBoardCategory(oldName, newName);
         long postCount = postRepository.countByCategoryAndIsDeletedFalse(newName);
         log.info("admin_category_renamed id={} from={} to={} migratedPosts={}", id, oldName, newName, migrated);
-        return new AdminCategoryResponse(category.getId(), newName, postCount);
+        return toResponse(category, postCount);
+    }
+
+    @Transactional
+    public AdminCategoryResponse updateBotPolicy(Long id, UpdateCategoryBotPolicyRequest request) {
+        Category category = requirePostCategory(id);
+        category.updateBotPolicy(request.getBotPostEnabled(), request.getAiPostEnabled(), request.getBotGuide());
+        long postCount = postRepository.countByCategoryAndIsDeletedFalse(category.getCategory());
+        log.info("admin_category_bot_policy_updated id={} name={} botPost={} aiPost={}",
+                id, category.getCategory(), category.isBotPostEnabled(), category.isAiPostEnabled());
+        return toResponse(category, postCount);
     }
 
     @Transactional
@@ -108,7 +141,19 @@ public class AdminCategoryService {
 
         categoryRepository.delete(category);
         replaceBotPreferredCategory(oldName, replacement);
+        communityPolicyService.replaceRoundupBoardCategory(oldName, replacement);
         log.info("admin_category_deleted id={} name={} replacement={}", id, oldName, replacement);
+    }
+
+    private AdminCategoryResponse toResponse(Category c, long postCount) {
+        return new AdminCategoryResponse(
+                c.getId(),
+                c.getCategory(),
+                postCount,
+                c.isBotPostEnabled(),
+                c.isAiPostEnabled(),
+                c.getBotGuide()
+        );
     }
 
     private Category requirePostCategory(Long id) {

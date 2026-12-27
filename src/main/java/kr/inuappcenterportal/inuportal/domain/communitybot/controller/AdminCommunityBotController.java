@@ -8,7 +8,12 @@ import kr.inuappcenterportal.inuportal.domain.communitybot.dto.CommunityBotDtos.
 import kr.inuappcenterportal.inuportal.domain.communitybot.dto.CommunityBotDtos.BotAdminResponse;
 import kr.inuappcenterportal.inuportal.domain.communitybot.dto.CommunityBotDtos.CreateRequest;
 import kr.inuappcenterportal.inuportal.domain.communitybot.dto.CommunityBotDtos.UpdateRequest;
+import kr.inuappcenterportal.inuportal.domain.communitybot.dto.CommunityPolicyDtos.PolicyOverviewResponse;
+import kr.inuappcenterportal.inuportal.domain.communitybot.dto.CommunityPolicyDtos.PolicyResponse;
+import kr.inuappcenterportal.inuportal.domain.communitybot.dto.CommunityPolicyDtos.UpdateFlagsRequest;
+import kr.inuappcenterportal.inuportal.domain.communitybot.dto.CommunityPolicyDtos.UpdatePolicyRequest;
 import kr.inuappcenterportal.inuportal.domain.communitybot.service.CommunityBotService;
+import kr.inuappcenterportal.inuportal.domain.communitybot.service.CommunityPolicyService;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
 import kr.inuappcenterportal.inuportal.global.dto.ResponseDto;
 import lombok.RequiredArgsConstructor;
@@ -36,7 +41,38 @@ import java.util.Map;
 public class AdminCommunityBotController {
 
     private final CommunityBotService communityBotService;
+    private final CommunityPolicyService communityPolicyService;
     private final AgentCommunityBotClient agentCommunityBotClient;
+
+    @Operation(summary = "커뮤니티 봇·AI 운영 정책 및 마스터 스위치 요약 조회")
+    @GetMapping("/policy")
+    public ResponseEntity<ResponseDto<PolicyOverviewResponse>> getPolicy() {
+        return ResponseEntity.ok(ResponseDto.of(communityPolicyService.getPolicyOverview(), "커뮤니티 봇 운영 정책 조회 성공"));
+    }
+
+    @Operation(summary = "커뮤니티 봇·AI 운영 정책 수정")
+    @PutMapping("/policy")
+    public ResponseEntity<ResponseDto<PolicyResponse>> updatePolicy(
+            @Valid @RequestBody UpdatePolicyRequest request
+    ) {
+        return ResponseEntity.ok(ResponseDto.of(communityPolicyService.updatePolicy(request), "커뮤니티 봇 운영 정책 저장 성공"));
+    }
+
+    @Operation(summary = "커뮤니티 봇·AI 마스터 스위치 토글")
+    @PatchMapping("/flags")
+    public ResponseEntity<ResponseDto<Map<String, Boolean>>> updateFlags(
+            @RequestBody UpdateFlagsRequest request
+    ) {
+        return ResponseEntity.ok(ResponseDto.of(communityPolicyService.updateFlags(request), "커뮤니티 봇 마스터 스위치 변경 성공"));
+    }
+
+    @Operation(summary = "횃불이 AI 최근 채점·스킵·발행 로그 조회")
+    @GetMapping("/ai-logs")
+    public ResponseEntity<ResponseDto<List<Map<String, Object>>>> getAiLogs(
+            @RequestParam(defaultValue = "30") int limit
+    ) {
+        return ResponseEntity.ok(ResponseDto.of(agentCommunityBotClient.getAiLogs(limit), "횃불이 AI 채점 로그 조회 성공"));
+    }
 
     @Operation(summary = "커뮤니티 봇 목록 및 활동 집계 조회")
     @GetMapping("")

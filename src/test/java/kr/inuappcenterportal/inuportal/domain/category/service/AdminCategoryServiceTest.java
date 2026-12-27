@@ -1,11 +1,13 @@
 package kr.inuappcenterportal.inuportal.domain.category.service;
 
 import kr.inuappcenterportal.inuportal.domain.category.dto.AdminCategoryDtos.AdminCategoryResponse;
+import kr.inuappcenterportal.inuportal.domain.category.dto.AdminCategoryDtos.UpdateCategoryBotPolicyRequest;
 import kr.inuappcenterportal.inuportal.domain.category.enums.CategoryType;
 import kr.inuappcenterportal.inuportal.domain.category.model.Category;
 import kr.inuappcenterportal.inuportal.domain.category.repository.CategoryRepository;
 import kr.inuappcenterportal.inuportal.domain.communitybot.model.CommunityBotProfile;
 import kr.inuappcenterportal.inuportal.domain.communitybot.repository.CommunityBotProfileRepository;
+import kr.inuappcenterportal.inuportal.domain.communitybot.service.CommunityPolicyService;
 import kr.inuappcenterportal.inuportal.domain.post.repository.PostRepository;
 import kr.inuappcenterportal.inuportal.global.exception.ex.MyErrorCode;
 import kr.inuappcenterportal.inuportal.global.exception.ex.MyException;
@@ -34,6 +36,8 @@ class AdminCategoryServiceTest {
     private PostRepository postRepository;
     @Mock
     private CommunityBotProfileRepository communityBotProfileRepository;
+    @Mock
+    private CommunityPolicyService communityPolicyService;
 
     @InjectMocks
     private AdminCategoryService adminCategoryService;
@@ -50,6 +54,24 @@ class AdminCategoryServiceTest {
         assertThat(res.getId()).isEqualTo(10L);
         assertThat(res.getName()).isEqualTo("새내기게시판");
         assertThat(res.getPostCount()).isZero();
+        assertThat(res.isBotPostEnabled()).isFalse();
+        assertThat(res.isAiPostEnabled()).isFalse();
+    }
+
+    @Test
+    void updateBotPolicy_updatesFlagsAndGuide() {
+        Category cat = Category.builder().category("자유게시판").type(CategoryType.POST).build();
+        ReflectionTestUtils.setField(cat, "id", 1L);
+        when(categoryRepository.findById(1L)).thenReturn(Optional.of(cat));
+        when(postRepository.countByCategoryAndIsDeletedFalse("자유게시판")).thenReturn(12L);
+
+        AdminCategoryResponse res = adminCategoryService.updateBotPolicy(
+                1L, new UpdateCategoryBotPolicyRequest(true, false, "  일상 잡담  ")
+        );
+
+        assertThat(res.isBotPostEnabled()).isTrue();
+        assertThat(res.isAiPostEnabled()).isFalse();
+        assertThat(res.getBotGuide()).isEqualTo("일상 잡담");
     }
 
     @Test
@@ -75,6 +97,7 @@ class AdminCategoryServiceTest {
         assertThat(res.getName()).isEqualTo("정보게시판");
         assertThat(res.getPostCount()).isEqualTo(5L);
         assertThat(bot.getPreferredCategories()).isEqualTo("정보게시판,자유게시판");
+        verify(communityPolicyService).replaceRoundupBoardCategory("학산도서관", "정보게시판");
     }
 
     @Test
@@ -112,5 +135,6 @@ class AdminCategoryServiceTest {
         verify(postRepository).migrateCategories(List.of("수강신청"), "정보게시판");
         verify(categoryRepository).delete(cat);
         assertThat(bot.getPreferredCategories()).isEqualTo("정보게시판");
+        verify(communityPolicyService).replaceRoundupBoardCategory("수강신청", "정보게시판");
     }
 }

@@ -7,6 +7,7 @@ import kr.inuappcenterportal.inuportal.domain.communitybot.dto.CommunityBotDtos.
 import kr.inuappcenterportal.inuportal.domain.communitybot.dto.CommunityBotDtos.InternalReReplyRequest;
 import kr.inuappcenterportal.inuportal.domain.communitybot.dto.CommunityBotDtos.InternalReplyRequest;
 import kr.inuappcenterportal.inuportal.domain.communitybot.service.CommunityBotService;
+import kr.inuappcenterportal.inuportal.domain.communitybot.service.CommunityPolicyService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -32,14 +33,27 @@ import java.util.Map;
 public class InternalCommunityController {
 
     private final CommunityBotService communityBotService;
+    private final CommunityPolicyService communityPolicyService;
     private final String internalSecret;
 
     public InternalCommunityController(
             CommunityBotService communityBotService,
+            CommunityPolicyService communityPolicyService,
             @Value("${agent.server.internal-secret:}") String internalSecret
     ) {
         this.communityBotService = communityBotService;
+        this.communityPolicyService = communityPolicyService;
         this.internalSecret = internalSecret == null ? "" : internalSecret.trim();
+    }
+
+    @GetMapping("/config")
+    public ResponseEntity<?> getRuntimeConfig(
+            @RequestHeader(value = "X-Internal-Secret", defaultValue = "") String providedSecret
+    ) {
+        if (!isAuthorized(providedSecret)) {
+            return unauthorized();
+        }
+        return ResponseEntity.ok(Map.of("ok", true, "data", communityPolicyService.buildRuntimeConfig()));
     }
 
     @GetMapping("/flags")
