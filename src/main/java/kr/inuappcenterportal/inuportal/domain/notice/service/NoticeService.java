@@ -46,6 +46,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -209,6 +210,7 @@ public class NoticeService {
         syncNoticesByCategory(253, SCHOOL_NOTICE_VOLUNTEER, 100, true);
     }
 
+    @Async("crawlerExecutor")
     @EventListener(ApplicationReadyEvent.class)
     public void onApplicationReady() {
         if (env != null && java.util.Arrays.asList(env.getActiveProfiles()).contains("test")) {
