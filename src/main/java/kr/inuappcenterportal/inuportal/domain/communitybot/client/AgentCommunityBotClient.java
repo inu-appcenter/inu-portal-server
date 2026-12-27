@@ -52,6 +52,28 @@ public class AgentCommunityBotClient {
     }
 
     @SuppressWarnings("unchecked")
+    public java.util.List<Map<String, Object>> getAiLogs(int limit) {
+        if (!isConfigured()) {
+            return java.util.List.of();
+        }
+        int clamped = Math.max(1, Math.min(100, limit));
+        try {
+            Map<String, Object> body = restClient.get()
+                    .uri(baseUrl + "/internal/community-bot/ai-logs?limit=" + clamped)
+                    .header("X-Internal-Secret", secret)
+                    .retrieve()
+                    .body(Map.class);
+            if (body != null && body.get("data") instanceof java.util.List<?> list) {
+                return (java.util.List<Map<String, Object>>) list;
+            }
+            return java.util.List.of();
+        } catch (Exception e) {
+            log.warn("agent_ai_logs_fetch_failed error={}", e.getMessage());
+            return java.util.List.of();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
     private Map<String, Object> post(String path, boolean dryRun) {
         if (!isConfigured()) {
             throw new IllegalStateException("agent.server.base-url, agent.server.internal-secret 설정이 필요합니다.");

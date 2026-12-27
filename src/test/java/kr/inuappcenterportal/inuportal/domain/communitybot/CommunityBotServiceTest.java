@@ -5,6 +5,7 @@ import kr.inuappcenterportal.inuportal.domain.communitybot.dto.CommunityBotDtos.
 import kr.inuappcenterportal.inuportal.domain.communitybot.model.CommunityBotProfile;
 import kr.inuappcenterportal.inuportal.domain.communitybot.repository.CommunityBotProfileRepository;
 import kr.inuappcenterportal.inuportal.domain.communitybot.service.CommunityBotService;
+import kr.inuappcenterportal.inuportal.domain.communitybot.service.CommunityPolicyService;
 import kr.inuappcenterportal.inuportal.domain.featureflag.service.FeatureFlagService;
 import kr.inuappcenterportal.inuportal.domain.member.enums.MemberType;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
@@ -47,6 +48,7 @@ class CommunityBotServiceTest {
     @Mock PostService postService;
     @Mock ReplyService replyService;
     @Mock FeatureFlagService featureFlagService;
+    @Mock CommunityPolicyService communityPolicyService;
 
     @InjectMocks CommunityBotService communityBotService;
 
@@ -124,7 +126,7 @@ class CommunityBotServiceTest {
     @Test
     @DisplayName("내부 컨트롤러 - 시크릿 불일치 시 401 반환")
     void internalControllerRejectsInvalidSecret() {
-        InternalCommunityController controller = new InternalCommunityController(communityBotService, "top-secret");
+        InternalCommunityController controller = new InternalCommunityController(communityBotService, communityPolicyService, "top-secret");
         ResponseEntity<?> res = controller.getActiveBots("wrong-secret");
         assertThat(res.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     }
@@ -133,7 +135,7 @@ class CommunityBotServiceTest {
     @DisplayName("내부 컨트롤러 - 시크릿 일치 시 200 반환")
     void internalControllerAllowsValidSecret() {
         when(botRepository.findAllEnabledWithMember()).thenReturn(List.of());
-        InternalCommunityController controller = new InternalCommunityController(communityBotService, "top-secret");
+        InternalCommunityController controller = new InternalCommunityController(communityBotService, communityPolicyService, "top-secret");
         ResponseEntity<?> res = controller.getActiveBots("top-secret");
         assertThat(res.getStatusCode()).isEqualTo(HttpStatus.OK);
     }

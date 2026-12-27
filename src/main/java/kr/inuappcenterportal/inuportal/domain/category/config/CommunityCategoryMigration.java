@@ -34,6 +34,15 @@ public class CommunityCategoryMigration implements ApplicationRunner {
     private static final List<String> LEGACY_CATEGORIES = List.of("수강신청", "장학금", "학산도서관");
     private static final String MERGE_TARGET = "정보게시판";
 
+    private static final java.util.Map<String, CategoryBotDefault> DEFAULT_BOT_POLICIES = java.util.Map.of(
+            "자유게시판", new CategoryBotDefault(true, false, "인천대 학생들의 일상, 잡담, 소소한 질문과 공감"),
+            "정보게시판", new CategoryBotDefault(true, true, "장학금, 수강신청, 학사일정, 공모전, 대외활동 등 학교 정보"),
+            "기숙사", new CategoryBotDefault(true, true, "인천대 제1·2·3기숙사(생활원) 입퇴사, 시설, 생활 규정"),
+            "새내기게시판", new CategoryBotDefault(true, true, "신입생 입학 준비, OT, 첫 수강신청, 학교 생활 적응 질문")
+    );
+
+    private record CategoryBotDefault(boolean botPostEnabled, boolean aiPostEnabled, String botGuide) {}
+
     private final CategoryRepository categoryRepository;
     private final PostRepository postRepository;
     private final CommunityBotProfileRepository communityBotProfileRepository;
@@ -45,11 +54,28 @@ public class CommunityCategoryMigration implements ApplicationRunner {
             int created = 0;
             for (String name : TARGET_CATEGORIES) {
                 if (!categoryRepository.existsByCategoryAndType(name, CategoryType.POST)) {
+                    CategoryBotDefault policy = DEFAULT_BOT_POLICIES.getOrDefault(
+                            name, new CategoryBotDefault(false, false, null));
                     categoryRepository.save(Category.builder()
                             .category(name)
                             .type(CategoryType.POST)
+                            .botPostEnabled(policy.botPostEnabled())
+                            .aiPostEnabled(policy.aiPostEnabled())
+                            .botGuide(policy.botGuide())
                             .build());
                     created++;
+                }
+            }
+
+            int initializedPolicies = 0;
+            for (Category category : categoryRepository.findAllByType(CategoryType.POST)) {
+                CategoryBotDefault policy = DEFAULT_BOT_POLICIES.get(category.getCategory());
+                if (policy == null) {
+                    continue;
+                }
+                if (category.getBotGuide() == null && !category.isBotPostEnabled() && !category.isAiPostEnabled()) {
+                    category.updateBotPolicy(policy.botPostEnabled(), policy.aiPostEnabled(), policy.botGuide());
+                    initializedPolicies++;
                 }
             }
 
@@ -81,9 +107,9 @@ public class CommunityCategoryMigration implements ApplicationRunner {
                 }
             }
 
-            if (created > 0 || migratedPosts > 0 || !legacyRows.isEmpty() || updatedBots > 0) {
-                log.info("community_category_migration created={} migratedPosts={} deletedLegacy={} updatedBots={}",
-                        created, migratedPosts, legacyRows.size(), updatedBots);
+            if (created > 0 || initializedPolicies > 0 || migratedPosts > 0 || !legacyRows.isEmpty() || updatedBots > 0) {
+                log.info("community_category_migration created={} initializedPolicies={} migratedPosts={} deletedLegacy={} updatedBots={}",
+                        created, initializedPolicies, migratedPosts, legacyRows.size(), updatedBots);
             }
         } catch (Exception e) {
             log.warn("community_category_migration skipped error={}", e.getMessage());

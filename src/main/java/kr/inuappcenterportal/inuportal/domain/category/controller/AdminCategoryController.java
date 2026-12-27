@@ -6,6 +6,7 @@ import jakarta.validation.Valid;
 import kr.inuappcenterportal.inuportal.domain.category.dto.AdminCategoryDtos.AdminCategoryResponse;
 import kr.inuappcenterportal.inuportal.domain.category.dto.AdminCategoryDtos.CreateCategoryRequest;
 import kr.inuappcenterportal.inuportal.domain.category.dto.AdminCategoryDtos.RenameCategoryRequest;
+import kr.inuappcenterportal.inuportal.domain.category.dto.AdminCategoryDtos.UpdateCategoryBotPolicyRequest;
 import kr.inuappcenterportal.inuportal.domain.category.service.AdminCategoryService;
 import kr.inuappcenterportal.inuportal.global.dto.ResponseDto;
 import lombok.RequiredArgsConstructor;
@@ -43,7 +44,15 @@ public class AdminCategoryController {
             @Valid @RequestBody CreateCategoryRequest request
     ) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(ResponseDto.of(adminCategoryService.createPostCategory(request.getName()), "게시판 추가 성공"));
+                .body(ResponseDto.of(
+                        adminCategoryService.createPostCategory(
+                                request.getName(),
+                                request.getBotPostEnabled(),
+                                request.getAiPostEnabled(),
+                                request.getBotGuide()
+                        ),
+                        "게시판 추가 성공"
+                ));
     }
 
     @Operation(summary = "커뮤니티 게시판 이름 변경 (기존 글 및 봇 설정 함께 변경)")
@@ -53,8 +62,26 @@ public class AdminCategoryController {
             @Valid @RequestBody RenameCategoryRequest request
     ) {
         return ResponseEntity.ok(ResponseDto.of(
-                adminCategoryService.renamePostCategory(id, request.getName()),
+                adminCategoryService.renamePostCategory(
+                        id,
+                        request.getName(),
+                        request.getBotPostEnabled(),
+                        request.getAiPostEnabled(),
+                        request.getBotGuide()
+                ),
                 "게시판 이름 변경 성공"
+        ));
+    }
+
+    @Operation(summary = "커뮤니티 게시판 봇/AI 발행 정책 수정")
+    @PatchMapping("/{id}/bot-policy")
+    public ResponseEntity<ResponseDto<AdminCategoryResponse>> updateBotPolicy(
+            @PathVariable Long id,
+            @Valid @RequestBody UpdateCategoryBotPolicyRequest request
+    ) {
+        return ResponseEntity.ok(ResponseDto.of(
+                adminCategoryService.updateBotPolicy(id, request),
+                "게시판 봇/AI 정책 수정 성공"
         ));
     }
 
