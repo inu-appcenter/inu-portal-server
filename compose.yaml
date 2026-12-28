@@ -1,7 +1,15 @@
+# 컨테이너 로그를 최대 100MB(50MB × 2개)로 제한한다. 넘으면 오래된 파일부터 지운다.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "2"
+
 services:
   app:
     image: ${DOCKERHUB_USERNAME}/${PROJECT_NAME}:latest
     container_name: intip
+    logging: *default-logging
     init: true
     restart: unless-stopped
     # graceful shutdown 드레인이 끝날 때까지 SIGKILL을 늦춘다 (기본 10s → 45s)
@@ -41,6 +49,7 @@ services:
       context: ./infra/elasticsearch
     image: intip-elasticsearch:8.12.2
     container_name: intip-elasticsearch
+    logging: *default-logging
     restart: unless-stopped
     environment:
       discovery.type: single-node
@@ -59,6 +68,7 @@ services:
   kibana:
     image: docker.elastic.co/kibana/kibana:8.12.2
     container_name: intip-kibana
+    logging: *default-logging
     restart: unless-stopped
     environment:
       ELASTICSEARCH_HOSTS: http://intip-elasticsearch:9200
@@ -75,6 +85,7 @@ services:
   elastic-agent:
     image: docker.elastic.co/elastic-agent/elastic-agent:9.3.1
     container_name: intip-elastic-agent
+    logging: *default-logging
     user: root
     restart: unless-stopped
     depends_on:
@@ -91,6 +102,7 @@ services:
   loki:
     image: grafana/loki:latest
     container_name: intip-loki
+    logging: *default-logging
     restart: unless-stopped
     command: -config.file=/etc/loki/local-config.yaml
     volumes:
@@ -102,6 +114,7 @@ services:
   alloy:
     image: grafana/alloy:latest
     container_name: intip-alloy
+    logging: *default-logging
     restart: unless-stopped
     volumes:
       - ${MOUNT_PATH}:/intip:ro

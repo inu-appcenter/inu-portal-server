@@ -154,6 +154,8 @@ jobs:
               --init \
               --network intip-dev \
               --shm-size=2gb \
+              --log-opt max-size=50m \
+              --log-opt max-file=2 \
               -p 8104:8080 \
               -e TZ=Asia/Seoul \
               -e SERVER_SHUTDOWN=graceful \
@@ -177,10 +179,11 @@ jobs:
             # Prometheus가 intip-dev:8081로 수집할 수 있게 모니터링 네트워크에 연결
             docker network connect --alias intip-dev appcenter-server-metric-monitoring_monitoring ${{ secrets.APPLICATION_NAME }}-dev
 
-            # 새 컨테이너가 뜬 뒤 이전 dev 이미지만 삭제
-            # 다른 프로젝트가 같은 서버를 쓰므로 docker image prune(서버 전체 정리)은 쓰지 않음
-            # 이미지가 바뀌지 않았으면(ID 동일) 지우지 않음
+            # 새 컨테이너가 뜬 뒤 이전 dev 이미지만 삭제 (이미지가 바뀌지 않았으면 지우지 않음)
             NEW_IMAGE_ID=$(docker image inspect --format '{{.Id}}' ${{ secrets.USERNAME }}/${{ secrets.PROJECT_NAME }}:dev)
             if [ -n "$OLD_IMAGE_ID" ] && [ "$OLD_IMAGE_ID" != "$NEW_IMAGE_ID" ]; then
               docker rmi "$OLD_IMAGE_ID" || true
             fi
+
+            # 태그가 없어진(dangling) 이미지 정리. 태그가 있거나 사용 중인 이미지(다른 팀 포함)는 지우지 않는다
+            docker image prune -f
