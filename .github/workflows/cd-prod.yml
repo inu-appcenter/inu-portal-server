@@ -140,3 +140,6 @@ jobs:
             docker compose up -d --build elasticsearch
             docker compose pull app
             docker compose up -d app
+            
+            # 태그가 없어진(dangling) 이전 이미지 정리. 태그가 있거나 사용 중인 이미지(다른 팀 포함)는 지우지 않는다
+            docker image prune -f
