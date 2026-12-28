@@ -188,6 +188,21 @@ public enum Department {
     }
 
     /**
+     * 화면에 보여 줄 단과대 이름. 학교 홈페이지의 분류를 따른다.
+     * 단과대에 속하지 않는 독립학부는 collegeName 이 "단과대구분없음" 이라 홈페이지의 학부 이름을 돌려준다.
+     * 강의 검색에 쓰는 값이 아니므로 collegeName 파라미터로 받지 않는다.
+     *
+     * @return 연계전공·교양처럼 소속 단과대가 없으면 null
+     */
+    public String getDisplayCollegeName() {
+        return switch (this) {
+            case NORTHEAST_ASIAN_TRADE, SMART_LOGISTICS_ENGINEERING, IBE -> "동북아국제통상물류학부";
+            case LAW -> "법학부";
+            default -> collegeName.isActualCollege() ? collegeName.getCollegeName() : null;
+        };
+    }
+
+    /**
      * 학과코드로 조회한다. 코드가 없거나(null/blank) 매칭되는 학과가 없으면 null.
      * 이 enum 의 departmentCode 는 학교 API(course_info) 의 DEPT_CODE 를 그대로 담고 있어
      * API 응답의 모든 DEPT_CODE 는 정확히 하나의 상수로 매핑된다.
