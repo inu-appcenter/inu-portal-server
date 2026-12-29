@@ -161,7 +161,7 @@ public class ChatRoomController {
 
     @Operation(summary = "방장 위임", description = "채팅방의 방장을 다른 멤버에게 위임합니다. 방장만 가능합니다.")
     @SecurityRequirement(name = "Auth")
-    @PatchMapping("/{roomId}/delegate")
+    @RequestMapping(value = "/{roomId}/delegate", method = {RequestMethod.PATCH, RequestMethod.POST})
     public ResponseEntity<ResponseDto<Void>> delegateOwner(
             @PathVariable Long roomId,
             @Valid @RequestBody ChatRoomDelegateRequestDto requestDto,

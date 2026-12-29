@@ -83,6 +83,7 @@ public class GradeRecordService {
         }
 
         gradeRecordRepository.deleteAllByMemberIdAndSemesterId(memberId, semester.getId());
+        gradeRecordRepository.flush();
 
         List<GradeRecord> records = request.records().
                 stream().
@@ -162,6 +163,7 @@ public class GradeRecordService {
                 .orElseThrow(() -> new MyException(MyErrorCode.SEMESTER_NOT_FOUND));
 
         gradeRecordRepository.deleteAllByMemberIdAndSemesterId(memberId, semester.getId());
+        gradeRecordRepository.flush();
     }
 
     /**

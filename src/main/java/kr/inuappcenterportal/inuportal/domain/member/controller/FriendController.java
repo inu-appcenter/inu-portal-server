@@ -59,6 +59,20 @@ public class FriendController implements FriendApiSpecification {
         return ResponseEntity.ok(ResponseDto.of(null));
     }
 
+    @PostMapping("/{friendId}/reject")
+    public ResponseEntity<ResponseDto<Void>> rejectFriend(@PathVariable Long friendId, @AuthenticationPrincipal UserDetails userDetails) {
+        Long memberId = Long.parseLong(userDetails.getUsername());
+        friendService.rejectFriend(memberId, friendId);
+        return ResponseEntity.ok(ResponseDto.of(null));
+    }
+
+    @PostMapping("/{friendId}/cancel")
+    public ResponseEntity<ResponseDto<Void>> cancelFriendRequest(@PathVariable Long friendId, @AuthenticationPrincipal UserDetails userDetails) {
+        Long memberId = Long.parseLong(userDetails.getUsername());
+        friendService.cancelFriendRequest(memberId, friendId);
+        return ResponseEntity.ok(ResponseDto.of(null));
+    }
+
     @DeleteMapping("/{friendId}")
     public ResponseEntity<ResponseDto<Void>> deleteFriend(@PathVariable Long friendId, @AuthenticationPrincipal UserDetails userDetails) {
         Long memberId = Long.parseLong(userDetails.getUsername());

@@ -185,6 +185,38 @@ public class FriendService {
         friendRepository.delete(friend);
     }
 
+    @Transactional
+    public void rejectFriend(Long memberId, Long friendId) {
+        Friend friend = friendRepository.findById(friendId)
+                .orElseThrow(() -> new MyException(MyErrorCode.NOT_FOUND_FRIEND_REQUEST));
+
+        if (!friend.getReceiver().getId().equals(memberId)) {
+            throw new MyException(MyErrorCode.HAS_NOT_FRIEND_AUTHORIZATION);
+        }
+
+        if (friend.getStatus() != FriendStatus.PENDING) {
+            throw new MyException(MyErrorCode.ALREADY_PROCESSED_FRIEND_REQUEST);
+        }
+
+        friendRepository.delete(friend);
+    }
+
+    @Transactional
+    public void cancelFriendRequest(Long memberId, Long friendId) {
+        Friend friend = friendRepository.findById(friendId)
+                .orElseThrow(() -> new MyException(MyErrorCode.NOT_FOUND_FRIEND_REQUEST));
+
+        if (!friend.getRequester().getId().equals(memberId)) {
+            throw new MyException(MyErrorCode.HAS_NOT_FRIEND_AUTHORIZATION);
+        }
+
+        if (friend.getStatus() != FriendStatus.PENDING) {
+            throw new MyException(MyErrorCode.ALREADY_PROCESSED_FRIEND_REQUEST);
+        }
+
+        friendRepository.delete(friend);
+    }
+
     @Transactional(readOnly = true)
     public List<FriendResponseDto> getFriendList(Long memberId) {
         Member member = memberRepository.findById(memberId)

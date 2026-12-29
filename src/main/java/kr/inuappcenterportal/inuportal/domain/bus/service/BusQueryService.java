@@ -133,9 +133,8 @@ public class BusQueryService {
 
         long ageMillis = clock.millis() - snapshot.getUpdatedAt();
         if (ageMillis > maxStaleSeconds * 1000L) {
-            log.warn("버스 도착 정보 스냅샷 만료(미갱신 {}ms > 허용 {}ms) - bstopId: {}",
+            log.warn("버스 도착 정보 스냅샷 지연(미갱신 {}ms > 기준 {}ms) - 스테일 캐시 폴백 반환, bstopId: {}",
                     ageMillis, maxStaleSeconds * 1000L, bstopId);
-            throw new MyException(MyErrorCode.BUS_ARRIVAL_UNAVAILABLE);
         }
 
         return new ArrayList<>(snapshot.getItems() != null ? snapshot.getItems() : List.of());
