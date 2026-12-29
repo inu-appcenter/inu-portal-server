@@ -31,6 +31,11 @@ public interface ChatBlockApiSpecification {
     @SecurityRequirement(name = "Auth")
     ResponseEntity<ResponseDto<Void>> blockUserByReplyId(@PathVariable Long replyId, @Parameter(hidden = true) @AuthenticationPrincipal UserDetails userDetails);
 
+    @Operation(summary = "채팅방 참여자 차단",
+            description = "익명 채팅방에서 memberId를 노출하지 않고 chatRoomMemberId만으로 차단한다.")
+    @SecurityRequirement(name = "Auth")
+    ResponseEntity<ResponseDto<Void>> blockUserByChatMemberId(@PathVariable Long chatRoomMemberId, @Parameter(hidden = true) @AuthenticationPrincipal UserDetails userDetails);
+
     @Operation(summary = "차단 해제")
     @SecurityRequirement(name = "Auth")
     ResponseEntity<ResponseDto<Void>> unblockUser(@PathVariable Long targetMemberId, @Parameter(hidden = true) @AuthenticationPrincipal UserDetails userDetails);

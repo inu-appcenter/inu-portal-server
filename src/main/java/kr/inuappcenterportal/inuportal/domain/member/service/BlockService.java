@@ -1,5 +1,7 @@
 package kr.inuappcenterportal.inuportal.domain.member.service;
 
+import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoomMember;
+import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatRoomMemberRepository;
 import kr.inuappcenterportal.inuportal.domain.member.dto.BlockResponseDto;
 import kr.inuappcenterportal.inuportal.domain.member.model.Block;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
@@ -28,6 +30,7 @@ public class BlockService {
     private final FriendRepository friendRepository;
     private final PostRepository postRepository;
     private final ReplyRepository replyRepository;
+    private final ChatRoomMemberRepository chatRoomMemberRepository;
 
     @Transactional
     public void blockUser(Long memberId, Long targetMemberId) {
@@ -74,6 +77,27 @@ public class BlockService {
                 .orElseThrow(() -> new MyException(MyErrorCode.REPLY_NOT_FOUND));
 
         Member blocked = reply.getMember();
+        if (blocked == null) {
+            throw new MyException(MyErrorCode.USER_NOT_FOUND);
+        }
+
+        blockUser(blocker, blocked);
+    }
+
+    /**
+     * 채팅 참여자 식별자(chatRoomMemberId) 기반 차단.
+     * 익명 채팅방 프로필 API가 memberId를 내려주지 않는 정책을 유지하면서
+     * 채팅 롱프레스 차단을 안전하게 처리한다.
+     */
+    @Transactional
+    public void blockUserByChatMemberId(Long memberId, Long chatRoomMemberId) {
+        Member blocker = memberRepository.findById(memberId)
+                .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
+
+        ChatRoomMember targetChatMember = chatRoomMemberRepository.findById(chatRoomMemberId)
+                .orElseThrow(() -> new MyException(MyErrorCode.NOT_CHATROOM_MEMBER));
+
+        Member blocked = targetChatMember.getMember();
         if (blocked == null) {
             throw new MyException(MyErrorCode.USER_NOT_FOUND);
         }
