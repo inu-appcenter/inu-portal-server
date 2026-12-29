@@ -1,6 +1,7 @@
 package kr.inuappcenterportal.inuportal.domain.reservation.service;
 
 import kr.inuappcenterportal.inuportal.domain.firebase.service.FcmService;
+import kr.inuappcenterportal.inuportal.domain.member.model.Member;
 import kr.inuappcenterportal.inuportal.domain.reservation.dto.ReservationCreate;
 import kr.inuappcenterportal.inuportal.domain.reservation.dto.ReservationDetail;
 import kr.inuappcenterportal.inuportal.domain.reservation.dto.ReservationPreview;
@@ -12,6 +13,8 @@ import kr.inuappcenterportal.inuportal.domain.reservation.implement.ReservationV
 
 import kr.inuappcenterportal.inuportal.domain.reservation.model.Reservation;
 import kr.inuappcenterportal.inuportal.global.dto.ListResponseDto;
+import kr.inuappcenterportal.inuportal.global.exception.ex.MyErrorCode;
+import kr.inuappcenterportal.inuportal.global.exception.ex.MyException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -38,11 +41,14 @@ public class ReservationService {
         return reservationCreator.create(request, itemId, memberId);
     }
 
-    public ReservationDetail getDetail(Long reservationId) {
-        return reservationReader.getDetail(reservationId);
+    public ReservationDetail getDetail(Long reservationId, Member member) {
+        return reservationReader.getDetail(reservationId, member);
     }
 
-    public ListResponseDto<ReservationPreview> getListByItemId(Long itemId, int page) {
+    public ListResponseDto<ReservationPreview> getListByItemId(Long itemId, int page, Member member) {
+        if (member == null || !member.getRoles().contains("ROLE_ADMIN")) {
+            throw new MyException(MyErrorCode.NOT_ADMIN);
+        }
         return reservationReader.getListByItemId(itemId, page);
     }
 
