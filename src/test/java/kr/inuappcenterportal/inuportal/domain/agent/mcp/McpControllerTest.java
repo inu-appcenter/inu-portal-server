@@ -6,6 +6,7 @@ import kr.inuappcenterportal.inuportal.domain.agent.tool.AgentTool;
 import kr.inuappcenterportal.inuportal.domain.agent.tool.AgentToolDefinition;
 import kr.inuappcenterportal.inuportal.domain.agent.tool.AgentToolParameter;
 import kr.inuappcenterportal.inuportal.domain.agent.tool.AgentToolRegistry;
+import kr.inuappcenterportal.inuportal.domain.member.model.Member;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -17,11 +18,14 @@ import org.springframework.http.ResponseEntity;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 @ExtendWith(MockitoExtension.class)
 class McpControllerTest {
@@ -145,19 +149,22 @@ class McpControllerTest {
     }
 
     @Test
-    @DisplayName("POST /mcp tools/call 실행 테스트")
+    @DisplayName("POST /mcp tools/call 로그인 필요 도구는 인증 사용자 전달 시 실행된다")
     void testToolsCall() {
+        Member member = Member.builder().studentId("202000001").roles(List.of("ROLE_USER")).build();
+        given(mockTool.getDefinition()).willReturn(sampleDef);
+        given(agentToolRegistry.findTool("TIMETABLE")).willReturn(Optional.of(mockTool));
         AgentTool.ToolResult toolResult = new AgentTool.ToolResult(
                 "오늘 수업은 자료구조(09:00) 1개 있습니다.", null, Map.of("count", 1)
         );
-        given(agentToolRegistry.execute(eq("TIMETABLE"), any(), any())).willReturn(toolResult);
+        given(agentToolRegistry.execute(eq("TIMETABLE"), eq(member), any())).willReturn(toolResult);
 
         McpJsonRpcRequest request = new McpJsonRpcRequest("2.0", 3, "tools/call", Map.of(
                 "name", "TIMETABLE",
                 "arguments", Map.of("targetDay", "TODAY")
         ));
 
-        ResponseEntity<McpJsonRpcResponse> response = mcpController.handleMcp(request, null);
+        ResponseEntity<McpJsonRpcResponse> response = mcpController.handleMcp(request, member);
 
         assertThat(response.getStatusCode().is2xxSuccessful()).isTrue();
         McpJsonRpcResponse body = response.getBody();
@@ -170,5 +177,26 @@ class McpControllerTest {
         List<Map<String, Object>> content = (List<Map<String, Object>>) result.get("content");
         assertThat(content).hasSize(1);
         assertThat((String) content.get(0).get("text")).contains("자료구조");
+    }
+
+    @Test
+    @DisplayName("POST /mcp tools/call 로그인 필요 도구를 비로그인(member=null)으로 호출하면 -32001 에러를 반환하고 실행하지 않는다")
+    void testToolsCall_requiresLoginRejectsAnonymous() {
+        given(mockTool.getDefinition()).willReturn(sampleDef);
+        given(agentToolRegistry.findTool("TIMETABLE")).willReturn(Optional.of(mockTool));
+
+        McpJsonRpcRequest request = new McpJsonRpcRequest("2.0", 4, "tools/call", Map.of(
+                "name", "TIMETABLE",
+                "arguments", Map.of("targetDay", "TODAY")
+        ));
+
+        ResponseEntity<McpJsonRpcResponse> response = mcpController.handleMcp(request, null);
+
+        assertThat(response.getStatusCode().is2xxSuccessful()).isTrue();
+        McpJsonRpcResponse body = response.getBody();
+        assertThat(body).isNotNull();
+        assertThat(body.error()).isNotNull();
+        assertThat(body.error().code()).isEqualTo(-32001);
+        verify(agentToolRegistry, never()).execute(any(), any(), any());
     }
 }

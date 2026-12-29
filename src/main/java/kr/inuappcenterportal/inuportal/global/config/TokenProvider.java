@@ -49,7 +49,6 @@ public class TokenProvider {
 
     @PostConstruct
     protected void init() {
-        log.info("키 생성 암호화 키: {}", secret);
         secretKey = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
         refreshKey = Keys.hmacShaKeyFor(refreshSecret.getBytes(StandardCharsets.UTF_8));
         log.info("키 생성 완료 - secretKey 객체 생성됨");
