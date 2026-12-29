@@ -17,6 +17,7 @@ import kr.inuappcenterportal.inuportal.domain.timeTable.repository.TimeTableItem
 import kr.inuappcenterportal.inuportal.global.exception.ex.MyErrorCode;
 import kr.inuappcenterportal.inuportal.global.exception.ex.MyException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -73,6 +74,29 @@ public class CourseReviewService {
             offering = courseOfferingRepository.findById(dto.getCourseOfferingId()).orElse(null);
         }
 
+        // 소프트 삭제된 동일 (courseId, memberId, professor) 리뷰가 있으면 유니크 제약 충돌 대신 재활성화한다.
+        var deletedReviewOpt = courseReviewRepository
+                .findFirstByCourseIdAndMemberIdAndProfessorAndStatus(
+                        courseId, member.getId(), trimmedProfessor, ReviewStatus.DELETED
+                );
+        if (deletedReviewOpt.isPresent()) {
+            CourseReview deletedReview = deletedReviewOpt.get();
+            deletedReview.reactivate(
+                    offering,
+                    dto.getYear(),
+                    dto.getTerm(),
+                    dto.getRating(),
+                    dto.getGradeSatisfaction(),
+                    dto.getAssignmentAmount(),
+                    dto.getTeamProject(),
+                    dto.getExamCount(),
+                    dto.getAttendanceType(),
+                    dto.getContent(),
+                    isVerified
+            );
+            return CourseReviewResponseDto.of(deletedReview, member.getId(), false);
+        }
+
         CourseReview review = CourseReview.create(
                 course,
                 offering,
@@ -90,7 +114,11 @@ public class CourseReviewService {
                 isVerified
         );
 
-        courseReviewRepository.save(review);
+        try {
+            courseReviewRepository.saveAndFlush(review);
+        } catch (DataIntegrityViolationException ex) {
+            throw new MyException(MyErrorCode.COURSE_REVIEW_SAME_TERM_EXISTS);
+        }
 
         return CourseReviewResponseDto.of(review, member.getId(), false);
     }

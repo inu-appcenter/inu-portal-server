@@ -36,6 +36,13 @@ public class ReportController {
             , @AuthenticationPrincipal Member member, @Valid@RequestBody ReportRequestDto reportRequestDto){
         return ResponseEntity.ok(ResponseDto.of(reportService.saveReport(reportRequestDto,postId,member.getId()),"신고하기 성공"));
     }
+
+    @Operation(summary = "댓글 신고하기", description = "댓글의 id로 신고합니다. 원 게시글 전체는 차단되지 않습니다.")
+    @PostMapping("/replies/{replyId}")
+    public ResponseEntity<ResponseDto<Long>> reportReply(@Parameter(name = "replyId", description = "댓글의 id", in = ParameterIn.PATH) @PathVariable Long replyId
+            , @AuthenticationPrincipal Member member, @Valid @RequestBody ReportRequestDto reportRequestDto){
+        return ResponseEntity.ok(ResponseDto.of(reportService.saveReplyReport(reportRequestDto, replyId, member.getId()), "댓글 신고하기 성공"));
+    }
     @Operation(summary = "신고목록 가져오기")
     @ApiResponses({
             @ApiResponse(responseCode = "200",description = "신고목록 가져오기 성공",content = @Content(schema = @Schema(implementation = ReportListResponseDto.class)))
