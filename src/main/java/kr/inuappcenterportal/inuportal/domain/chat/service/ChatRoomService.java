@@ -1176,7 +1176,7 @@ public class ChatRoomService {
             throw new MyException(MyErrorCode.HAS_NOT_POST_AUTHORIZATION); // 오픈채팅이 아니면 접근 불가
         }
 
-        List<ChatMessage> messages = chatMessageRepository.findTop50ByChatRoomOrderByCreateDateDesc(chatRoom);
+        List<ChatMessage> messages = chatMessageRepository.findTop2ByChatRoomOrderByCreateDateDesc(chatRoom);
         return messages.stream()
                 .map(PublicChatMessageResponseDto::from)
                 .collect(Collectors.toList());

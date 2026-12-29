@@ -180,16 +180,22 @@ public class BusApiService {
             }
             return null;
         } catch (WebClientResponseException e) {
+            String safeUrl = maskServiceKey(url);
             if (e.getStatusCode().value() == 429) {
-                log.warn("공공데이터 API 429 Rate Limit 감지. 즉시 실패 반환합니다 (url: {})", url);
+                log.warn("공공데이터 API 429 Rate Limit 감지. 즉시 실패 반환합니다 (url: {})", safeUrl);
                 return null;
             }
-            log.warn("API 요청 HTTP 오류 (status: {}, url: {})", e.getStatusCode(), url);
+            log.warn("API 요청 HTTP 오류 (status: {}, url: {})", e.getStatusCode(), safeUrl);
             return null;
         } catch (Exception e) {
-            log.warn("API 요청 중 오류 발생 (url: {}): {}", url, e.getMessage());
+            log.warn("API 요청 중 오류 발생 (url: {}): {}", maskServiceKey(url), e.getMessage());
             return null;
         }
+    }
+
+    private String maskServiceKey(String url) {
+        if (url == null) return "";
+        return url.replaceAll("(?i)(serviceKey=)[^&]*", "$1***");
     }
 
     public List<BusRouteInfoItemDto> fetchRoutesViaStation(String bstopId) {
@@ -252,7 +258,6 @@ public class BusApiService {
 
             String xmlResponse = executeGetXml(url);
             if (xmlResponse == null || xmlResponse.isBlank()) {
-                ALLOC_GAP_CACHE.put(routeId, "");
                 return null;
             }
 
@@ -298,13 +303,13 @@ public class BusApiService {
                     result = allocNotice;
                 }
 
-                ALLOC_GAP_CACHE.put(routeId, result != null ? result : "");
+                if (result != null) {
+                    ALLOC_GAP_CACHE.put(routeId, result);
+                }
                 return result;
             }
-            ALLOC_GAP_CACHE.put(routeId, "");
         } catch (Exception e) {
             log.warn("버스 노선 배차간격/운행시간 API 호출 실패 (routeId: {}): {}", routeId, e.getMessage());
-            ALLOC_GAP_CACHE.put(routeId, "");
         }
         return null;
     }
@@ -486,6 +491,12 @@ public class BusApiService {
 
     private Document parseXml(String xmlData) throws Exception {
         DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+        factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+        factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+        factory.setXIncludeAware(false);
+        factory.setExpandEntityReferences(false);
         DocumentBuilder builder = factory.newDocumentBuilder();
         return builder.parse(new InputSource(new StringReader(xmlData)));
     }
