@@ -82,14 +82,9 @@ public class CourseOfferingService {
             boolean exposeProfessor
     ) {
         Semester semester = getOpenSemester();
-        List<CourseOffering> offerings = courseOfferingRepository.findAllBySemesterId(semester.getId()).stream()
-                .filter(item -> matches(deptCode, item.getDeptCode()))
-                .filter(item -> matches(isuCode, item.getIsuCode()))
-                .filter(item -> matches(isuFldCode, item.getIsuFldCode()))
-                .filter(item -> matchesConnectedMajor(cnctrIsuCode, item))
-                .filter(item -> !Boolean.TRUE.equals(hussOnly) || "Y".equalsIgnoreCase(item.getHussCourseYn()))
-                .filter(item -> !Boolean.TRUE.equals(majorOnly) || (item.getIsuNameRaw() != null && item.getIsuNameRaw().contains("전공")))
-                .filter(item -> matchesKeyword(item, keyword))
+        List<CourseOffering> offerings = courseOfferingRepository
+                .findOpenOfferings(semester.getId(), deptCode, isuCode, isuFldCode, cnctrIsuCode, hussOnly, majorOnly, keyword)
+                .stream()
                 .sorted(openCourseComparator())
                 .toList();
 
@@ -178,34 +173,9 @@ public class CourseOfferingService {
                 .orElseThrow(() -> new MyException(MyErrorCode.SEMESTER_NOT_FOUND));
     }
 
-    private boolean matches(String expected, String actual) {
-        return blank(expected) || Objects.equals(expected, actual);
-    }
-
     private boolean isConnectedMajor(CourseOffering item) {
         return (item.getDeptNameRaw() != null && item.getDeptNameRaw().contains("연계전공"))
                 || (item.getIsuNameRaw() != null && item.getIsuNameRaw().contains("연계전공"));
-    }
-
-    private boolean matchesConnectedMajor(String expected, CourseOffering item) {
-        if (blank(expected)) {
-            return true;
-        }
-        return Objects.equals(expected, item.getCnctrIsuCode())
-                || (isConnectedMajor(item) && Objects.equals(expected, item.getDeptCode()));
-    }
-
-    private boolean matchesKeyword(CourseOffering offering, String keyword) {
-        if (blank(keyword)) return true;
-        String normalized = keyword.trim().toLowerCase(Locale.ROOT);
-        return containsIgnoreCase(offering.getSubjectNumber(), normalized)
-                || containsIgnoreCase(offering.getCourse().getCourseCode(), normalized)
-                || containsIgnoreCase(offering.getCourse().getTitle(), normalized)
-                || containsIgnoreCase(offering.getCourse().getEnglishTitle(), normalized);
-    }
-
-    private boolean containsIgnoreCase(String value, String normalizedKeyword) {
-        return value != null && value.toLowerCase(Locale.ROOT).contains(normalizedKeyword);
     }
 
     private Comparator<CourseOffering> openCourseComparator() {
