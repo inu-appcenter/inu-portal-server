@@ -94,13 +94,13 @@ public class CourseMeetingService {
             return List.of();
         }
 
-        // day->location->startTime 순으로 정렬
+        // day->location->startTime 순으로 정렬 (null 안전)
         List<CourseMeetingResponseDto> sortedMeetings = meetings.stream()
                 .map(CourseMeetingResponseDto::from)
                 .sorted(Comparator
-                        .comparing(CourseMeetingResponseDto::day)
+                        .comparing(CourseMeetingResponseDto::day, Comparator.nullsLast(Comparator.naturalOrder()))
                         .thenComparing(CourseMeetingResponseDto::location, Comparator.nullsFirst(String::compareTo))
-                        .thenComparing(CourseMeetingResponseDto::startTime))
+                        .thenComparing(CourseMeetingResponseDto::startTime, Comparator.nullsLast(Comparator.naturalOrder())))
                 .toList();
 
         List<CourseMeetingResponseDto> result = new ArrayList<>();

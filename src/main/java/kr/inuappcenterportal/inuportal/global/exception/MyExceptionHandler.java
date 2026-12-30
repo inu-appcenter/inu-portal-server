@@ -79,4 +79,11 @@ public class MyExceptionHandler {
                 .body(ResponseDto.of(-1, "요청하신 내용이 기존 데이터와 충돌해 저장에 실패했습니다. 잠시 후 다시 시도해주세요."));
     }
 
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ResponseDto<Integer>> handleUnexpectedException(Exception ex) {
+        log.error("처리되지 않은 서버 예외 발생", ex);
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(ResponseDto.of(-1, "서버 내부 오류가 발생했습니다."));
+    }
+
 }

@@ -8,6 +8,7 @@ import kr.inuappcenterportal.inuportal.domain.course.repository.CourseMeetingRep
 import kr.inuappcenterportal.inuportal.domain.course.repository.CourseOfferingRepository;
 import kr.inuappcenterportal.inuportal.domain.course.service.CourseMeetingService;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
+import kr.inuappcenterportal.inuportal.domain.member.repository.MemberRepository;
 import kr.inuappcenterportal.inuportal.domain.mockRegistration.dto.TimetableImportResponseDto;
 import kr.inuappcenterportal.inuportal.domain.mockRegistration.model.MockEnrollment;
 import kr.inuappcenterportal.inuportal.domain.mockRegistration.model.MockWatchlistItem;
@@ -37,6 +38,7 @@ public class MockRegistrationService {
     private static final int WATCHLIST_LIMIT = 10;
     private static final int CREDIT_LIMIT = 24;
     private final SemesterRepository semesterRepository;
+    private final MemberRepository memberRepository;
     private final CourseOfferingRepository offeringRepository;
     private final CourseMeetingRepository meetingRepository;
     private final CourseMeetingService meetingService;
@@ -59,15 +61,12 @@ public class MockRegistrationService {
 
     @Transactional
     public void addWatchlist(Member member, Long offeringId) {
+        lockMember(member);
         Semester semester = openSemester();
         CourseOffering offering = offering(semester, offeringId);
-        if (watchlistRepository.existsByMemberIdAndSemesterIdAndCourseOfferingId(member.getId(), semester.getId(), offeringId))
-            throw new MyException(MyErrorCode.MOCK_WATCHLIST_DUPLICATE);
-        if (watchlistRepository.countByMemberIdAndSemesterId(member.getId(), semester.getId()) >= WATCHLIST_LIMIT)
-            throw new MyException(MyErrorCode.MOCK_WATCHLIST_LIMIT);
         List<CourseOffering> existing = watchlistRepository.findAllByMemberIdAndSemesterId(member.getId(), semester.getId()).stream()
                 .map(MockWatchlistItem::getCourseOffering).toList();
-        validateNoConflict(existing, offering);
+        validateWatchlistCandidate(existing, offering);
         watchlistRepository.save(MockWatchlistItem.create(member, semester, offering));
     }
 
@@ -81,6 +80,7 @@ public class MockRegistrationService {
 
     @Transactional
     public void enroll(Member member, Long offeringId) {
+        lockMember(member);
         Semester semester = openSemester();
         CourseOffering offering = offering(semester, offeringId);
         if (enrollmentRepository.existsByMemberIdAndSemesterIdAndCourseOfferingId(member.getId(), semester.getId(), offeringId))
@@ -106,6 +106,7 @@ public class MockRegistrationService {
 
     @Transactional
     public TimetableImportResponseDto importPrimaryTimetable(Member member) {
+        lockMember(member);
         Semester semester = openSemester();
         TimeTable timetable = timeTableRepository.findByMemberIdAndSemesterIdAndIsPrimaryTrue(member.getId(), semester.getId())
                 .orElseThrow(() -> new MyException(MyErrorCode.PRIMARY_TIMETABLE_NOT_FOUND));
@@ -115,14 +116,44 @@ public class MockRegistrationService {
         // 기존 항목을 먼저 비워야 시간표에서 삭제한 과목도 장바구니에서 함께 제거된다.
         watchlistRepository.deleteAll(watchlistRepository.findAllByMemberIdAndSemesterId(member.getId(), semester.getId()));
         watchlistRepository.flush();
+        List<CourseOffering> workingOfferings = new ArrayList<>();
+        List<MockWatchlistItem> itemsToSave = new ArrayList<>();
         timeTableItemRepository.findAllByTimeTableId(timetable.getId()).stream()
-                .filter(item -> item.getType() == TimeTableItemType.COURSE)
+                .filter(item -> item.getType() == TimeTableItemType.COURSE && item.getCourseOffering() != null)
                 .forEach(item -> {
-                    Long offeringId = item.getCourseOffering().getId();
-                    try { addWatchlist(member, offeringId); added.add(offeringId); }
-                    catch (MyException exception) { skipped.add(new TimetableImportResponseDto.SkippedItem(offeringId, exception.getErrorCode().name())); }
+                    CourseOffering candidate = item.getCourseOffering();
+                    Long offeringId = candidate.getId();
+                    try {
+                        if (!Objects.equals(candidate.getSemester().getId(), semester.getId())) {
+                            throw new MyException(MyErrorCode.NO_MATCH_SEMESTER);
+                        }
+                        validateWatchlistCandidate(workingOfferings, candidate);
+                        workingOfferings.add(candidate);
+                        itemsToSave.add(MockWatchlistItem.create(member, semester, candidate));
+                        added.add(offeringId);
+                    } catch (MyException exception) {
+                        skipped.add(new TimetableImportResponseDto.SkippedItem(offeringId, exception.getErrorCode().name()));
+                    }
                 });
+        if (!itemsToSave.isEmpty()) {
+            watchlistRepository.saveAll(itemsToSave);
+        }
         return new TimetableImportResponseDto(timetable.getId(), timetable.getTimeTableName(), added.size(), skipped.size(), added, skipped);
+    }
+
+    private void lockMember(Member member) {
+        memberRepository.findByIdForUpdate(member.getId())
+                .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
+    }
+
+    private void validateWatchlistCandidate(List<CourseOffering> existing, CourseOffering candidate) {
+        if (existing.stream().anyMatch(item -> Objects.equals(item.getId(), candidate.getId()))) {
+            throw new MyException(MyErrorCode.MOCK_WATCHLIST_DUPLICATE);
+        }
+        if (existing.size() >= WATCHLIST_LIMIT) {
+            throw new MyException(MyErrorCode.MOCK_WATCHLIST_LIMIT);
+        }
+        validateNoConflict(existing, candidate);
     }
 
     private Semester openSemester() {
@@ -140,14 +171,29 @@ public class MockRegistrationService {
         return leftCode != null && leftCode.equals(rightCode);
     }
     private void validateNoConflict(List<CourseOffering> existing, CourseOffering candidate) {
-        List<CourseMeeting> candidateMeetings = meetingRepository.findAllByCourseOfferingId(candidate.getId());
+        if (existing.isEmpty()) {
+            return;
+        }
+        List<Long> targetIds = new ArrayList<>(existing.size() + 1);
         for (CourseOffering item : existing) {
+            targetIds.add(item.getId());
+        }
+        targetIds.add(candidate.getId());
+        Map<Long, List<CourseMeeting>> meetingsByOfferingId = meetingRepository.findAllByCourseOfferingIdIn(targetIds).stream()
+                .collect(Collectors.groupingBy(item -> item.getCourseOffering().getId()));
+        List<CourseMeeting> candidateMeetings = meetingsByOfferingId.getOrDefault(candidate.getId(), List.of());
+        if (candidateMeetings.isEmpty()) {
+            return;
+        }
+        for (CourseOffering item : existing) {
+            List<CourseMeeting> existingMeetings = meetingsByOfferingId.getOrDefault(item.getId(), List.of());
             for (CourseMeeting left : candidateMeetings) {
-                for (CourseMeeting right : meetingRepository.findAllByCourseOfferingId(item.getId())) {
+                for (CourseMeeting right : existingMeetings) {
                     if (left.getDay() == right.getDay() && left.getStartTime() != null && left.getEndTime() != null
                             && right.getStartTime() != null && right.getEndTime() != null
-                            && left.getStartTime().isBefore(right.getEndTime()) && left.getEndTime().isAfter(right.getStartTime()))
+                            && left.getStartTime().isBefore(right.getEndTime()) && left.getEndTime().isAfter(right.getStartTime())) {
                         throw new MyException(MyErrorCode.MOCK_SCHEDULE_CONFLICT);
+                    }
                 }
             }
         }
@@ -159,6 +205,9 @@ public class MockRegistrationService {
     );
 
     private List<CourseOfferingResponseDto> toResponses(List<CourseOffering> offerings) {
+        if (offerings.isEmpty()) {
+            return List.of();
+        }
         List<CourseOffering> sorted = offerings.stream().sorted(Comparator
                 .comparingInt((CourseOffering item) -> isuOrder(item.getIsuNameRaw()))
                 .thenComparing(item -> nullSafe(item.getSubjectNumber()))

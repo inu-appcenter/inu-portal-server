@@ -86,12 +86,16 @@ public class CourseOfferingService {
                 .filter(item -> matches(deptCode, item.getDeptCode()))
                 .filter(item -> matches(isuCode, item.getIsuCode()))
                 .filter(item -> matches(isuFldCode, item.getIsuFldCode()))
-                .filter(item -> matches(cnctrIsuCode, item.getCnctrIsuCode()))
+                .filter(item -> matchesConnectedMajor(cnctrIsuCode, item))
                 .filter(item -> !Boolean.TRUE.equals(hussOnly) || "Y".equalsIgnoreCase(item.getHussCourseYn()))
                 .filter(item -> !Boolean.TRUE.equals(majorOnly) || (item.getIsuNameRaw() != null && item.getIsuNameRaw().contains("전공")))
                 .filter(item -> matchesKeyword(item, keyword))
                 .sorted(openCourseComparator())
                 .toList();
+
+        if (offerings.isEmpty()) {
+            return List.of();
+        }
 
         Map<Long, List<CourseMeeting>> meetings = courseMeetingRepository
                 .findAllByCourseOfferingIdIn(offerings.stream().map(CourseOffering::getId).toList()).stream()
@@ -114,7 +118,8 @@ public class CourseOfferingService {
                 Comparator.comparing(CourseOfferingOptionsResponseDto.CodeNameOption::name)
                         .thenComparing(CourseOfferingOptionsResponseDto.CodeNameOption::code));
         List<CourseOfferingOptionsResponseDto.CodeNameOption> connectedMajors = distinctOptions(
-                offerings, CourseOffering::getCnctrIsuCode, CourseOffering::getCnctrIsuNameRaw,
+                offerings.stream().filter(this::isConnectedMajor).toList(),
+                CourseOffering::getDeptCode, CourseOffering::getDeptNameRaw,
                 Comparator.comparing(CourseOfferingOptionsResponseDto.CodeNameOption::name)
                         .thenComparing(CourseOfferingOptionsResponseDto.CodeNameOption::code));
 
@@ -177,17 +182,30 @@ public class CourseOfferingService {
         return blank(expected) || Objects.equals(expected, actual);
     }
 
-    private boolean matchesKeyword(CourseOffering offering, String keyword) {
-        if (blank(keyword)) return true;
-        String trimmed = keyword.trim();
-        return contains(offering.getSubjectNumber(), trimmed)
-                || contains(offering.getCourse().getCourseCode(), trimmed)
-                || contains(offering.getCourse().getTitle(), trimmed)
-                || contains(offering.getCourse().getEnglishTitle(), trimmed);
+    private boolean isConnectedMajor(CourseOffering item) {
+        return (item.getDeptNameRaw() != null && item.getDeptNameRaw().contains("연계전공"))
+                || (item.getIsuNameRaw() != null && item.getIsuNameRaw().contains("연계전공"));
     }
 
-    private boolean contains(String value, String keyword) {
-        return value != null && value.contains(keyword);
+    private boolean matchesConnectedMajor(String expected, CourseOffering item) {
+        if (blank(expected)) {
+            return true;
+        }
+        return Objects.equals(expected, item.getCnctrIsuCode())
+                || (isConnectedMajor(item) && Objects.equals(expected, item.getDeptCode()));
+    }
+
+    private boolean matchesKeyword(CourseOffering offering, String keyword) {
+        if (blank(keyword)) return true;
+        String normalized = keyword.trim().toLowerCase(Locale.ROOT);
+        return containsIgnoreCase(offering.getSubjectNumber(), normalized)
+                || containsIgnoreCase(offering.getCourse().getCourseCode(), normalized)
+                || containsIgnoreCase(offering.getCourse().getTitle(), normalized)
+                || containsIgnoreCase(offering.getCourse().getEnglishTitle(), normalized);
+    }
+
+    private boolean containsIgnoreCase(String value, String normalizedKeyword) {
+        return value != null && value.toLowerCase(Locale.ROOT).contains(normalizedKeyword);
     }
 
     private Comparator<CourseOffering> openCourseComparator() {

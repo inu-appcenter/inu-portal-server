@@ -206,6 +206,9 @@ public class MemberService {
     }
 
     public TokenDto refreshToken(String token) {
+        if (token == null || token.isBlank()) {
+            throw new MyException(MyErrorCode.EXPIRED_TOKEN);
+        }
         if (!tokenProvider.validateRefreshToken(token)) {
             throw new MyException(MyErrorCode.EXPIRED_TOKEN);
         }
