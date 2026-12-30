@@ -33,6 +33,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
@@ -141,14 +142,11 @@ class CommunityBotServiceTest {
     }
 
     @Test
-    @DisplayName("기본 6종 시드 - 이미 있는 코드는 건너뛰고 없는 봇만 생성")
+    @DisplayName("기본 10종 시드 - 이미 있는 코드는 최신 스펙으로 동기화하고 없는 봇만 생성")
     void seedDefaultBotsSkipsExisting() {
-        when(botRepository.existsByCode("persona_001")).thenReturn(true);
-        when(botRepository.existsByCode("persona_002")).thenReturn(false);
-        when(botRepository.existsByCode("persona_003")).thenReturn(false);
-        when(botRepository.existsByCode("persona_004")).thenReturn(false);
-        when(botRepository.existsByCode("persona_005")).thenReturn(false);
-        when(botRepository.existsByCode("persona_006")).thenReturn(false);
+        CommunityBotProfile existingBot = sampleBot(true);
+        when(botRepository.findByCodeWithMember(anyString())).thenReturn(Optional.empty());
+        when(botRepository.findByCodeWithMember("persona_001")).thenReturn(Optional.of(existingBot));
         when(memberRepository.findByStudentId(any())).thenReturn(Optional.empty());
         when(memberRepository.save(any(Member.class))).thenAnswer(inv -> {
             Member m = inv.getArgument(0);
@@ -159,6 +157,11 @@ class CommunityBotServiceTest {
         when(botRepository.findAllWithMemberOrderByIdAsc()).thenReturn(List.of());
 
         communityBotService.seedDefaultBots();
-        org.mockito.Mockito.verify(botRepository, org.mockito.Mockito.times(5)).save(any(CommunityBotProfile.class));
+        org.mockito.Mockito.verify(botRepository, org.mockito.Mockito.times(9)).save(any(CommunityBotProfile.class));
+        assertThat(existingBot.getDisplayName()).isEqualTo("새내기·저학년 질문형");
+        assertThat(existingBot.getPersonaRole()).isEqualTo("새내기/1학년");
+        assertThat(existingBot.getPreferredCategories()).isEqualTo("새내기게시판,자유게시판");
+        assertThat(existingBot.getDailyPostLimit()).isEqualTo(4);
+        assertThat(existingBot.getDailyReplyLimit()).isEqualTo(6);
     }
 }
