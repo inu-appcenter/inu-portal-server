@@ -1,7 +1,9 @@
 package kr.inuappcenterportal.inuportal.domain.member.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.media.Schema;
 import kr.inuappcenterportal.inuportal.domain.member.enums.MemberType;
+import kr.inuappcenterportal.inuportal.domain.member.enums.SignupSource;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
 import kr.inuappcenterportal.inuportal.domain.department.enums.Department;
 import lombok.Builder;
@@ -81,6 +83,16 @@ public class MemberResponseDto {
     @Schema(description = "수험번호 (신입생)")
     private String examNo;
 
+    @Schema(description = "최초 가입 유입 출처 (INTIP, SUGANG)")
+    private SignupSource signupSource;
+
+    @Schema(description = "intip 정식 가입 시각. 수강신청 전용 계정은 null")
+    private LocalDateTime intipJoinedAt;
+
+    @Schema(description = "intip 정식 회원 여부")
+    @JsonProperty("isIntipMember")
+    private boolean intipMember;
+
     @Builder
     private MemberResponseDto(Member member, String role, Department department) {
         this.id = member.getId();
@@ -109,6 +121,9 @@ public class MemberResponseDto {
         this.realNameEditCount = member.getRealNameEditCountValue();
         this.canEditRealName = member.canEditRealName();
         this.examNo = member.getExamNo();
+        this.signupSource = member.getSignupSource() != null ? member.getSignupSource() : SignupSource.INTIP;
+        this.intipJoinedAt = member.getIntipJoinedAt();
+        this.intipMember = member.isIntipMember();
     }
 
     public static MemberResponseDto userMember(Member member){

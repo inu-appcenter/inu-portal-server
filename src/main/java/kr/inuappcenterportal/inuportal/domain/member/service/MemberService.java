@@ -4,6 +4,7 @@ import kr.inuappcenterportal.inuportal.domain.member.dto.*;
 import kr.inuappcenterportal.inuportal.domain.member.enums.RealNameSource;
 import kr.inuappcenterportal.inuportal.domain.department.model.SchoolDepartment;
 import kr.inuappcenterportal.inuportal.domain.member.enums.MemberType;
+import kr.inuappcenterportal.inuportal.domain.member.enums.SignupSource;
 import kr.inuappcenterportal.inuportal.domain.member.dto.FreshmanLoginDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.OnboardingRequestDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.MergeFreshmanRequestDto;
@@ -12,6 +13,8 @@ import kr.inuappcenterportal.inuportal.domain.member.dto.SyncAcademicRequestDto;
 import kr.inuappcenterportal.inuportal.domain.post.repository.PostRepository;
 import kr.inuappcenterportal.inuportal.domain.reply.repository.ReplyRepository;
 import kr.inuappcenterportal.inuportal.domain.scrap.repository.ScrapRepository;
+import kr.inuappcenterportal.inuportal.domain.mockRegistration.repository.MockEnrollmentRepository;
+import kr.inuappcenterportal.inuportal.domain.mockRegistration.repository.MockWatchlistRepository;
 
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
 import kr.inuappcenterportal.inuportal.domain.member.model.MemberNameConsent;
@@ -69,6 +72,8 @@ public class MemberService {
     private final PostRepository postRepository;
     private final ReplyRepository replyRepository;
     private final ScrapRepository scrapRepository;
+    private final MockWatchlistRepository mockWatchlistRepository;
+    private final MockEnrollmentRepository mockEnrollmentRepository;
     private final DailyBriefSettingRepository dailyBriefSettingRepository;
     private final FirebaseAppCheckVerifier firebaseAppCheckVerifier;
     private final FreshmanRateLimiter freshmanRateLimiter;
@@ -127,6 +132,12 @@ public class MemberService {
                 member.updateNicknameAndFire(memberUpdateNicknameDto.getNickname(), memberUpdateNicknameDto.getFireId());
             } else {
                 member.updateNickName(memberUpdateNicknameDto.getNickname());
+            }
+            if (!member.isIntipMember() && !memberUpdateNicknameDto.getNickname().equals(member.getStudentId())) {
+                member.markIntipJoined(LocalDateTime.now());
+                if (dailyBriefService != null) {
+                    dailyBriefService.createDefaultSetting(member);
+                }
             }
         } else {
             member.updateFire(memberUpdateNicknameDto.getFireId());
@@ -237,6 +248,12 @@ public class MemberService {
 
     @Transactional
     public TokenDto schoolLogin(LoginDto loginDto) {
+        return schoolLogin(loginDto, SignupSource.INTIP);
+    }
+
+    @Transactional
+    public TokenDto schoolLogin(LoginDto loginDto, SignupSource signupSource) {
+        SignupSource resolvedSource = signupSource != null ? signupSource : SignupSource.INTIP;
         String studentId = loginDto.getStudentId();
         
         Optional<Member> existingMemberOpt = memberRepository.findByStudentId(studentId);
@@ -260,12 +277,14 @@ public class MemberService {
         List<String> roles = schoolLoginRepository.resolveRoles(studentId);
         Member member = existingMemberOpt
                 .map(existingMember -> synchronizeRoles(existingMember, roles))
-                .orElseGet(() -> createMember(studentId, roles));
-        return login(member, existingMemberOpt.isEmpty());
+                .orElseGet(() -> createMember(studentId, roles, resolvedSource));
+        boolean isNewForChannel = existingMemberOpt.isEmpty()
+                || (resolvedSource == SignupSource.INTIP && !member.isIntipMember());
+        return login(member, isNewForChannel);
     }
 
     public void createMember(String studentId) {
-        createMember(studentId, Collections.singletonList("ROLE_USER"));
+        createMember(studentId, Collections.singletonList("ROLE_USER"), SignupSource.INTIP);
     }
 
     public MemberType resolveMemberType(String studentId) {
@@ -275,15 +294,21 @@ public class MemberService {
         return MemberType.FACULTY;
     }
 
-    private Member createMember(String studentId, List<String> roles) {
+    private Member createMember(String studentId, List<String> roles, SignupSource signupSource) {
         MemberType type = resolveMemberType(studentId);
         Member member = Member.builder().studentId(studentId).roles(roles).build();
         member.setMemberType(type);
+        member.setSignupSource(signupSource);
         if (type == MemberType.FACULTY) {
             member.setIsAcademicVerified(true);
         }
+        if (signupSource != SignupSource.SUGANG) {
+            member.markIntipJoined(LocalDateTime.now());
+        }
         Member savedMember = memberRepository.save(member);
-        dailyBriefService.createDefaultSetting(savedMember);
+        if (signupSource != SignupSource.SUGANG && dailyBriefService != null) {
+            dailyBriefService.createDefaultSetting(savedMember);
+        }
         return savedMember;
     }
 
@@ -324,7 +349,11 @@ public class MemberService {
     @Transactional
     public MemberResponseDto agreeTerms(Long memberId) {
         Member member = findMemberById(memberId);
+        boolean wasIntipMember = member.isIntipMember();
         member.agreeTerms();
+        if (!wasIntipMember && dailyBriefService != null) {
+            dailyBriefService.createDefaultSetting(member);
+        }
         return getMemberResponseDto(member);
     }
 
@@ -423,6 +452,8 @@ public class MemberService {
                 .roles(List.of("ROLE_USER"))
                 .build();
         newFreshman.setMemberType(MemberType.FRESHMAN);
+        newFreshman.setSignupSource(SignupSource.INTIP);
+        newFreshman.markIntipJoined(now);
         newFreshman.setExamNo(examNo);
         newFreshman.setFreshmanVerifyHash(verifyHash);
         newFreshman.setFreshmanExpiresAt(Member.calculateFreshmanExpiresAt(now));
@@ -478,7 +509,11 @@ public class MemberService {
             isVerified = true;
         }
 
+        boolean wasIntipMember = member.isIntipMember();
         member.completeOnboarding(nickname, dto.getFireId(), realName, source, schoolDept, isVerified);
+        if (!wasIntipMember && dailyBriefService != null) {
+            dailyBriefService.createDefaultSetting(member);
+        }
         return getMemberResponseDto(member);
     }
 
@@ -509,6 +544,7 @@ public class MemberService {
         if (!hasExistingActivity) {
             // 빈 신규 STUDENT 레코드를 제거하고, 기존 FRESHMAN 레코드를 정규 학번으로 승격하여 모든 FK 데이터를 보존한다.
             String officialStudentId = currentMember.getStudentId();
+            cleanupMockRegistrationData(currentMember.getId());
             if (dailyBriefSettingRepository != null) {
                 dailyBriefSettingRepository.deleteByMember(currentMember);
                 dailyBriefSettingRepository.flush();
@@ -532,6 +568,7 @@ public class MemberService {
             currentMember.updateSchoolDepartment(resolvedDept);
         }
 
+        cleanupMockRegistrationData(freshman.getId());
         if (dailyBriefSettingRepository != null) {
             dailyBriefSettingRepository.deleteByMember(freshman);
             dailyBriefSettingRepository.flush();
@@ -597,6 +634,7 @@ public class MemberService {
                 }
                 existingStudent.upgradeToStudent(studentId, freshman.getRealName(), freshman.getSchoolDepartment());
 
+                cleanupMockRegistrationData(freshman.getId());
                 if (dailyBriefSettingRepository != null) {
                     dailyBriefSettingRepository.deleteByMember(freshman);
                     dailyBriefSettingRepository.flush();
@@ -611,6 +649,7 @@ public class MemberService {
                 return login(existingStudent);
             }
 
+            cleanupMockRegistrationData(existingStudent.getId());
             if (dailyBriefSettingRepository != null) {
                 dailyBriefSettingRepository.deleteByMember(existingStudent);
                 dailyBriefSettingRepository.flush();
@@ -638,6 +677,15 @@ public class MemberService {
             return HexFormat.of().formatHex(raw);
         } catch (Exception e) {
             throw new IllegalStateException("신입생 검증 해시 계산 실패", e);
+        }
+    }
+
+    private void cleanupMockRegistrationData(Long memberId) {
+        if (mockWatchlistRepository != null) {
+            mockWatchlistRepository.deleteAllByMemberIdForWithdrawal(memberId);
+        }
+        if (mockEnrollmentRepository != null) {
+            mockEnrollmentRepository.deleteAllByMemberIdForWithdrawal(memberId);
         }
     }
 

@@ -58,6 +58,7 @@ public interface DailyBriefSettingRepository extends JpaRepository<DailyBriefSet
             LEFT JOIN daily_brief_setting dbs ON m.id = dbs.member_id
             WHERE dbs.member_id IS NULL
               AND m.deleted_at IS NULL
+              AND m.intip_joined_at IS NOT NULL
             """, nativeQuery = true)
     int backfillDefaultSettingsForAllMembers();
 

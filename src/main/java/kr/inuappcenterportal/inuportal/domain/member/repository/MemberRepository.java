@@ -25,7 +25,7 @@ public interface MemberRepository extends JpaRepository<Member,Long> {
     @Query("SELECT m FROM Member m WHERE m.id = :id")
     Optional<Member> findByIdForUpdate(@Param("id") Long id);
 
-    @Query("SELECT m FROM Member m WHERE m.deletedAt IS NULL")
+    @Query("SELECT m FROM Member m WHERE m.deletedAt IS NULL AND m.intipJoinedAt IS NOT NULL")
     List<Member> findAllActive();
     Optional<Member> findByStudentId(String studentId);
     boolean existsByStudentId(String studentId);
@@ -43,11 +43,12 @@ public interface MemberRepository extends JpaRepository<Member,Long> {
               AND m.latitude IS NOT NULL
               AND m.longitude IS NOT NULL
               AND m.deletedAt IS NULL
+              AND m.intipJoinedAt IS NOT NULL
             """)
     List<Member> findActiveNearbyCandidates(@Param("cutoffTime") LocalDateTime cutoffTime, @Param("requesterId") Long requesterId);
 
-    // 알림 대상 조회(findAllIds, find...)는 탈퇴 회원을 뺀다.
-    @Query("SELECT m.id FROM Member m WHERE m.deletedAt IS NULL")
+    // 알림 대상 조회(findAllIds, find...)는 탈퇴 회원과 수강신청 전용 계정을 뺀다.
+    @Query("SELECT m.id FROM Member m WHERE m.deletedAt IS NULL AND m.intipJoinedAt IS NOT NULL")
     List<Long> findAllIds();
 
     @Query("SELECT DISTINCT f.memberId FROM FcmToken f WHERE f.memberId IS NOT NULL")
@@ -57,6 +58,7 @@ public interface MemberRepository extends JpaRepository<Member,Long> {
             SELECT m.id
             FROM Member m
             WHERE m.deletedAt IS NULL
+            AND m.intipJoinedAt IS NOT NULL
             AND m.id NOT IN (
                 SELECT DISTINCT f.memberId
                 FROM FcmToken f
@@ -75,6 +77,7 @@ public interface MemberRepository extends JpaRepository<Member,Long> {
             SELECT m.id
             FROM Member m
             WHERE m.deletedAt IS NULL
+            AND m.intipJoinedAt IS NOT NULL
             AND m.id NOT IN (
                 SELECT DISTINCT t.member.id
                 FROM TimeTable t
@@ -110,6 +113,7 @@ public interface MemberRepository extends JpaRepository<Member,Long> {
             SELECT m.id
             FROM Member m
             WHERE m.deletedAt IS NULL
+            AND m.intipJoinedAt IS NOT NULL
             AND m.id NOT IN (
                 SELECT f.requester.id FROM Friend f WHERE f.status = kr.inuappcenterportal.inuportal.domain.member.enums.FriendStatus.ACCEPTED
             )
@@ -123,6 +127,7 @@ public interface MemberRepository extends JpaRepository<Member,Long> {
             SELECT m.id
             FROM Member m
             WHERE m.deletedAt IS NULL
+            AND m.intipJoinedAt IS NOT NULL
             AND m.id NOT IN (
                 SELECT DISTINCT p.member.id FROM Post p WHERE p.member.id IS NOT NULL
             )

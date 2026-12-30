@@ -2,6 +2,7 @@ package kr.inuappcenterportal.inuportal.domain.member.model;
 
 import kr.inuappcenterportal.inuportal.domain.member.enums.MemberType;
 import kr.inuappcenterportal.inuportal.domain.member.enums.RealNameSource;
+import kr.inuappcenterportal.inuportal.domain.member.enums.SignupSource;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
 import jakarta.persistence.ElementCollection;
@@ -57,6 +58,13 @@ public class Member implements UserDetails {
     @Enumerated(EnumType.STRING)
     @Column(name = "member_type", nullable = false, length = 20)
     private MemberType memberType = MemberType.STUDENT;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "signup_source", nullable = false, length = 20)
+    private SignupSource signupSource = SignupSource.INTIP;
+
+    @Column(name = "intip_joined_at")
+    private LocalDateTime intipJoinedAt;
 
     @Column(name = "onboarding_completed", nullable = false)
     private Boolean onboardingCompleted = false;
@@ -228,6 +236,9 @@ public class Member implements UserDetails {
 
     public void agreeTerms() {
         this.termsAgreed = true;
+        if (this.intipJoinedAt == null) {
+            this.intipJoinedAt = LocalDateTime.now();
+        }
         touchProfileModifiedAt();
     }
 
@@ -313,6 +324,12 @@ public class Member implements UserDetails {
         LocalDateTime now = LocalDateTime.now();
         this.joinedAt = now;
         this.profileModifiedAt = now;
+        if (this.signupSource == null) {
+            this.signupSource = SignupSource.INTIP;
+        }
+        if (this.signupSource != SignupSource.SUGANG && this.intipJoinedAt == null) {
+            this.intipJoinedAt = now;
+        }
     }
 
     private void touchProfileModifiedAt() {
@@ -376,6 +393,23 @@ public class Member implements UserDetails {
         this.memberType = memberType;
     }
 
+    public void setSignupSource(SignupSource signupSource) {
+        this.signupSource = signupSource == null ? SignupSource.INTIP : signupSource;
+    }
+
+    public boolean isIntipMember() {
+        return this.intipJoinedAt != null;
+    }
+
+    public boolean markIntipJoined(LocalDateTime now) {
+        if (this.intipJoinedAt != null) {
+            return false;
+        }
+        this.intipJoinedAt = now;
+        touchProfileModifiedAt();
+        return true;
+    }
+
     public void setIsAcademicVerified(Boolean isAcademicVerified) {
         this.isAcademicVerified = isAcademicVerified;
     }
@@ -411,6 +445,10 @@ public class Member implements UserDetails {
         this.schoolDepartment = dept;
         this.isAcademicVerified = isVerified;
         this.onboardingCompleted = true;
+        this.termsAgreed = true;
+        if (this.intipJoinedAt == null) {
+            this.intipJoinedAt = LocalDateTime.now();
+        }
         touchProfileModifiedAt();
     }
 
@@ -421,6 +459,9 @@ public class Member implements UserDetails {
         this.onboardingCompleted = true;
         this.freshmanExpiresAt = null;
         this.freshmanVerifyHash = null;
+        if (this.intipJoinedAt == null) {
+            this.intipJoinedAt = LocalDateTime.now();
+        }
         touchProfileModifiedAt();
     }
 
@@ -437,6 +478,9 @@ public class Member implements UserDetails {
         }
         if (schoolDept != null) {
             this.schoolDepartment = schoolDept;
+        }
+        if (this.intipJoinedAt == null) {
+            this.intipJoinedAt = LocalDateTime.now();
         }
         touchProfileModifiedAt();
     }

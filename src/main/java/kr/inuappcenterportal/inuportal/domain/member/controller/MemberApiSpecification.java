@@ -53,12 +53,15 @@ public interface MemberApiSpecification {
     })
     ResponseEntity<ResponseDto<Long>> withdraw(@Parameter(hidden = true) @AuthenticationPrincipal Member member);
 
-    @Operation(summary = "로그인",description = "바디에 {studentId,password}을 json 형식으로 보내주세요. 토큰 유효시간은 2시간, 리프레시 토큰의 유효시간은 1일입니다.")
+    @Operation(summary = "로그인",description = "바디에 {studentId,password}을 json 형식으로 보내주세요. 선택 헤더 X-Client-App에 sugang을 전달하면 미가입 학생을 모의 수강신청 전용 계정으로 생성합니다. 토큰 유효시간은 2시간, 리프레시 토큰의 유효시간은 1일입니다.")
     @ApiResponses({
             @ApiResponse(responseCode = "200",description = "로그인 성공, 토근이 발급되었습니다.",content = @Content(schema = @Schema(implementation = TokenDto.class))),
             @ApiResponse(responseCode = "401",description = "학번 또는 비밀번호가 틀립니다.",content = @Content(schema = @Schema(implementation = ResponseDto.class))),
     })
-    ResponseEntity<ResponseDto<TokenDto>> login(@Valid @RequestBody LoginDto loginDto);
+    ResponseEntity<ResponseDto<TokenDto>> login(
+            @Valid @RequestBody LoginDto loginDto,
+            @Parameter(description = "클라이언트 출처 (sugang 전달 시 모의 수강신청 전용 계정으로 생성)", required = false)
+            @RequestHeader(value = "X-Client-App", required = false) String clientApp);
 
     @Operation(summary = "토큰 재발급",description = "헤더에 refresh 토큰을 보내주세요. 토큰 유효시간은 2시간, 리프레시 토큰의 유효시간은 1일입니다.")
     @ApiResponses({
