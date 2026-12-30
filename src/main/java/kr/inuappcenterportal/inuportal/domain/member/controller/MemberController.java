@@ -14,6 +14,7 @@ import kr.inuappcenterportal.inuportal.domain.member.dto.MemberResponseDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.MemberUpdateNicknameDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.MemberProfileResponseDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.TokenDto;
+import kr.inuappcenterportal.inuportal.domain.member.enums.SignupSource;
 import kr.inuappcenterportal.inuportal.domain.member.dto.SchoolDepartmentUpdateRequestDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.NearbyVisibilityRequestDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.LocationUpdateRequestDto;
@@ -61,9 +62,12 @@ public class MemberController implements MemberApiSpecification {
     }
 
     @PostMapping("/login")
-    public ResponseEntity<ResponseDto<TokenDto>> login(@Valid @RequestBody LoginDto loginDto){
+    public ResponseEntity<ResponseDto<TokenDto>> login(
+            @Valid @RequestBody LoginDto loginDto,
+            @RequestHeader(value = "X-Client-App", required = false) String clientApp){
         //log.info("로그인 호출");
-        return ResponseEntity.ok(ResponseDto.of(memberService.schoolLogin(loginDto),"로그인 성공, 토근이 발급되었습니다."));
+        SignupSource signupSource = SignupSource.fromClientApp(clientApp);
+        return ResponseEntity.ok(ResponseDto.of(memberService.schoolLogin(loginDto, signupSource),"로그인 성공, 토근이 발급되었습니다."));
     }
 
     @PostMapping("/refresh")
