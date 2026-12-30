@@ -15,7 +15,9 @@ public interface MockWatchlistRepository extends JpaRepository<MockWatchlistItem
     Optional<MockWatchlistItem> findByMemberIdAndSemesterIdAndCourseOfferingId(Long memberId, Long semesterId, Long offeringId);
     boolean existsByMemberIdAndSemesterIdAndCourseOfferingId(Long memberId, Long semesterId, Long offeringId);
     long countByMemberIdAndSemesterId(Long memberId, Long semesterId);
-    void deleteAllBySemesterId(Long semesterId);
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("delete from MockWatchlistItem w where w.semester.id = :semesterId")
+    void deleteAllBySemesterId(@Param("semesterId") Long semesterId);
 
     // 회원탈퇴 시 해당 회원의 데이터를 한 번에 지운다.
     @Modifying(flushAutomatically = true)
