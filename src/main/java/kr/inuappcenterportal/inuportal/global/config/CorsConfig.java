@@ -21,6 +21,8 @@ public class CorsConfig {
                 "https://portal-dev.inuappcenter.kr",
                 "https://ultimate-sugang-web.inuappcenter.kr",
                 "https://ultimate-sugang-web.pages.dev",
+                "https://inu-sugang-simulator-dev.pages.dev",
+                "https://*.inu-sugang-simulator-dev.pages.dev",
                 "https://intip.inuappcenter.kr",
                 "https://intip-test.pages.dev",
                 "https://*.intip-test.pages.dev",
