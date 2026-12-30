@@ -254,4 +254,58 @@ class MockRegistrationServiceTest {
                 .extracting("errorCode")
                 .isEqualTo(MyErrorCode.MOCK_WATCHLIST_LIMIT);
     }
+
+    @Test
+    @DisplayName("대표 시간표 가져오기 시 타 학기·시간 충돌·10과목 초과 사유를 각각 기록한다")
+    void importPrimaryTimetable_recordsSemesterConflictAndLimitSkips() {
+        Member m = member(1L);
+        Semester open = semester(10L);
+        Semester other = semester(99L);
+        TimeTable tt = mock(TimeTable.class);
+        when(tt.getId()).thenReturn(70L);
+        when(tt.getTimeTableName()).thenReturn("풀시간표");
+
+        List<CourseOffering> validOfferings = IntStream.range(0, 11)
+                .mapToObj(i -> offering(100L + i, open, "CS" + i, 2))
+                .toList();
+        CourseOffering otherSemOffering = offering(500L, other, "OLD1", 2);
+        CourseOffering conflictOffering = offering(501L, open, "CONF1", 2);
+
+        CourseMeeting mFirst = meeting(validOfferings.get(0), DayOfWeek.MONDAY, 9, 0, 10, 0);
+        CourseMeeting mConflict = meeting(conflictOffering, DayOfWeek.MONDAY, 9, 30, 10, 30);
+
+        List<TimeTableItem> items = new java.util.ArrayList<>();
+        items.add(courseItem(otherSemOffering));
+        for (CourseOffering o : validOfferings.subList(0, 10)) {
+            items.add(courseItem(o));
+        }
+        items.add(courseItem(conflictOffering));
+        items.add(courseItem(validOfferings.get(10)));
+
+        when(memberRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(m));
+        when(semesterRepository.findFirstByStatusOrderByStartDateDesc(SemesterStatus.OPEN)).thenReturn(Optional.of(open));
+        when(timeTableRepository.findByMemberIdAndSemesterIdAndIsPrimaryTrue(1L, 10L)).thenReturn(Optional.of(tt));
+        when(watchlistRepository.findAllByMemberIdAndSemesterId(1L, 10L)).thenReturn(List.of());
+        when(timeTableItemRepository.findAllByTimeTableId(70L)).thenReturn(items);
+        when(meetingRepository.findAllByCourseOfferingIdIn(anyList())).thenReturn(List.of(mFirst, mConflict));
+
+        TimetableImportResponseDto result = mockRegistrationService.importPrimaryTimetable(m);
+
+        assertThat(result.addedCount()).isEqualTo(10);
+        assertThat(result.skippedCount()).isEqualTo(3);
+        assertThat(result.skippedItems())
+                .extracting(TimetableImportResponseDto.SkippedItem::reason)
+                .containsExactly(
+                        MyErrorCode.NO_MATCH_SEMESTER.name(),
+                        MyErrorCode.MOCK_WATCHLIST_LIMIT.name(),
+                        MyErrorCode.MOCK_WATCHLIST_LIMIT.name()
+                );
+    }
+
+    private TimeTableItem courseItem(CourseOffering offering) {
+        TimeTableItem item = mock(TimeTableItem.class);
+        when(item.getType()).thenReturn(TimeTableItemType.COURSE);
+        when(item.getCourseOffering()).thenReturn(offering);
+        return item;
+    }
 }

@@ -124,7 +124,8 @@ public class MockRegistrationService {
                     CourseOffering candidate = item.getCourseOffering();
                     Long offeringId = candidate.getId();
                     try {
-                        if (!Objects.equals(candidate.getSemester().getId(), semester.getId())) {
+                        if (candidate.getSemester() == null
+                                || !Objects.equals(candidate.getSemester().getId(), semester.getId())) {
                             throw new MyException(MyErrorCode.NO_MATCH_SEMESTER);
                         }
                         validateWatchlistCandidate(workingOfferings, candidate);
