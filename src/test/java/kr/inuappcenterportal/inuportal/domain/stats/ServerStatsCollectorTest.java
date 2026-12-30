@@ -1,6 +1,7 @@
 package kr.inuappcenterportal.inuportal.domain.stats;
 
 import jakarta.persistence.EntityManager;
+import kr.inuappcenterportal.inuportal.domain.member.enums.SignupSource;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
 import kr.inuappcenterportal.inuportal.domain.member.repository.MemberRepository;
 import kr.inuappcenterportal.inuportal.domain.stats.dto.ServerStats;
@@ -177,6 +178,40 @@ class ServerStatsCollectorTest {
                 });
     }
 
+    @Test
+    @DisplayName("수강신청 전용 계정(intipJoinedAt=null)은 통계에서 제외되고 정식 전환 후 해당 날짜 코호트에 반영된다")
+    void excludesSugangOnlyMembersFromStats() {
+        Member regular = member("20260001", D1);
+        Member sugangOnly = Member.builder().studentId("20260099").roles(List.of("ROLE_USER")).build();
+        sugangOnly.setSignupSource(SignupSource.SUGANG);
+        memberRepository.save(sugangOnly);
+        em.flush();
+        em.createNativeQuery("UPDATE member SET joined_at = :t WHERE id = :id")
+                .setParameter("t", LocalDateTime.of(D1, java.time.LocalTime.NOON))
+                .setParameter("id", sugangOnly.getId())
+                .executeUpdate();
+        memberLog(D1, id(regular), id(sugangOnly));
+
+        ServerStats before = collector.collect(new StatsQuery(D1, D3, 10), D3.plusDays(10));
+        assertThat(before.summary().totalMembers()).isEqualTo(1);
+        assertThat(before.summary().signups()).isEqualTo(1);
+        assertThat(before.daily().get(0).loginUsers()).isEqualTo(1);
+        assertThat(before.daily().get(0).signups()).isEqualTo(1);
+
+        em.createNativeQuery("UPDATE member SET intip_joined_at = :t WHERE id = :id")
+                .setParameter("t", LocalDateTime.of(D2, java.time.LocalTime.NOON))
+                .setParameter("id", sugangOnly.getId())
+                .executeUpdate();
+        em.clear();
+
+        ServerStats after = collector.collect(new StatsQuery(D1, D3, 10), D3.plusDays(10));
+        assertThat(after.summary().totalMembers()).isEqualTo(2);
+        assertThat(after.summary().signups()).isEqualTo(2);
+        assertThat(after.daily().get(0).signups()).isEqualTo(1);
+        assertThat(after.daily().get(1).signups()).isEqualTo(1);
+        assertThat(after.daily().get(0).loginUsers()).isEqualTo(2);
+    }
+
     private static String id(Member m) {
         return m.getId().toString();
     }
@@ -184,7 +219,7 @@ class ServerStatsCollectorTest {
     private Member member(String studentId, LocalDate joinedOn) {
         Member m = memberRepository.save(Member.builder().studentId(studentId).roles(List.of("ROLE_USER")).build());
         em.flush();
-        em.createNativeQuery("UPDATE member SET joined_at = :t WHERE id = :id")
+        em.createNativeQuery("UPDATE member SET joined_at = :t, intip_joined_at = :t WHERE id = :id")
                 .setParameter("t", LocalDateTime.of(joinedOn, java.time.LocalTime.NOON))
                 .setParameter("id", m.getId())
                 .executeUpdate();

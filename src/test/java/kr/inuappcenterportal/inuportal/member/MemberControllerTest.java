@@ -8,6 +8,7 @@ import kr.inuappcenterportal.inuportal.domain.member.dto.LoginDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.MemberResponseDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.MemberUpdateNicknameDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.TokenDto;
+import kr.inuappcenterportal.inuportal.domain.member.enums.SignupSource;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
 import kr.inuappcenterportal.inuportal.domain.member.service.MemberService;
 import kr.inuappcenterportal.inuportal.domain.member.service.MemberWithdrawalService;
@@ -75,29 +76,61 @@ public class MemberControllerTest {
     void loginSuccessTest() throws Exception{
         TokenDto tokenDto = TokenDto.of("testToken","testRefreshToken","testExpiredTime","testExpiredTime");
         LoginDto loginDto = LoginDto.builder().studentId("201901591").password("12345").build();
-        given(memberService.schoolLogin(any(LoginDto.class))).willReturn(tokenDto);
+        given(memberService.schoolLogin(any(LoginDto.class), eq(SignupSource.INTIP))).willReturn(tokenDto);
         String body = objectMapper.writeValueAsString(loginDto);
         mockMvc.perform(post("/api/members/login").content(body).with(csrf()).contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.msg").value("로그인 성공, 토근이 발급되었습니다."))
                 .andDo(print());
-        verify(memberService).schoolLogin(any(LoginDto.class));
+        verify(memberService).schoolLogin(any(LoginDto.class), eq(SignupSource.INTIP));
     }
 
+    @Test
+    @DisplayName("로그인 성공 테스트 - X-Client-App: sugang 헤더 전달")
+    void loginSugangHeaderTest() throws Exception {
+        TokenDto tokenDto = TokenDto.of("testToken", "testRefreshToken", "testExpiredTime", "testExpiredTime", true);
+        LoginDto loginDto = LoginDto.builder().studentId("202601591").password("12345").build();
+        given(memberService.schoolLogin(any(LoginDto.class), eq(SignupSource.SUGANG))).willReturn(tokenDto);
+        String body = objectMapper.writeValueAsString(loginDto);
+        mockMvc.perform(post("/api/members/login")
+                        .header("X-Client-App", "sugang")
+                        .content(body)
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.isNewMember").value(true));
+        verify(memberService).schoolLogin(any(LoginDto.class), eq(SignupSource.SUGANG));
+    }
 
+    @Test
+    @DisplayName("로그인 호환성 테스트 - 미지정 헤더와 알 수 없는 body 필드는 INTIP 기본값으로 처리한다")
+    void loginUnknownHeaderAndFieldFallbackTest() throws Exception {
+        TokenDto tokenDto = TokenDto.of("testToken", "testRefreshToken", "testExpiredTime", "testExpiredTime");
+        given(memberService.schoolLogin(any(LoginDto.class), eq(SignupSource.INTIP))).willReturn(tokenDto);
+        String body = """
+                {"studentId":"202601591","password":"12345","unknownField":"future"}
+                """;
+        mockMvc.perform(post("/api/members/login")
+                        .header("X-Client-App", "unknown-client")
+                        .content(body)
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk());
+        verify(memberService).schoolLogin(any(LoginDto.class), eq(SignupSource.INTIP));
+    }
 
     @Test
     @DisplayName("로그인 실패 테스트")
     void loginFailTest() throws Exception{
         LoginDto loginDto = LoginDto.builder().studentId("201901591").password("12345").build();
-        when(memberService.schoolLogin(any(LoginDto.class))).thenThrow(new MyException(MyErrorCode.STUDENT_LOGIN_ERROR));
+        when(memberService.schoolLogin(any(LoginDto.class), eq(SignupSource.INTIP))).thenThrow(new MyException(MyErrorCode.STUDENT_LOGIN_ERROR));
         String body = objectMapper.writeValueAsString(loginDto);
         mockMvc.perform(post("/api/members/login").content(body).with(csrf()).contentType(MediaType.APPLICATION_JSON))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.msg").value("학번 또는 비밀번호가 틀립니다."))
                 .andExpect(jsonPath("$.data").value(-1))
                 .andDo(print());
-        verify(memberService).schoolLogin(any(LoginDto.class));
+        verify(memberService).schoolLogin(any(LoginDto.class), eq(SignupSource.INTIP));
     }
 
     @Test

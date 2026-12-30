@@ -6,6 +6,7 @@ import kr.inuappcenterportal.inuportal.domain.member.dto.LoginDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.MemberResponseDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.MemberUpdateNicknameDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.TokenDto;
+import kr.inuappcenterportal.inuportal.domain.member.enums.SignupSource;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
 import kr.inuappcenterportal.inuportal.domain.member.repository.MemberRepository;
 import kr.inuappcenterportal.inuportal.domain.member.service.MemberService;
@@ -174,6 +175,7 @@ public class MemberServiceTest {
     private Member createMember(String studentId) throws NoSuchFieldException, IllegalAccessException {
         Member member = Member.builder().studentId(studentId).roles(Collections.singletonList("ROLE_USER")).build();
         ReflectionTestUtils.setField(member,"id",1L);
+        ReflectionTestUtils.setField(member,"intipJoinedAt", LocalDateTime.of(2025, 3, 2, 10, 0));
         return member;
     }
 
@@ -491,5 +493,113 @@ public class MemberServiceTest {
 
         MyException ex = assertThrows(MyException.class, () -> memberService.updateLocation(1L, dto));
         assertEquals(kr.inuappcenterportal.inuportal.global.exception.ex.MyErrorCode.INVALID_LOCATION_VALUE, ex.getErrorCode());
+    }
+
+    @Test
+    @DisplayName("수강신청 출처 최초 로그인 시 SUGANG 및 intipJoinedAt=null 로 생성되고 DailyBriefSetting 은 만들지 않는다")
+    public void sugangLoginCreatesUnjoinedMemberWithoutDailyBrief() {
+        String studentId = "202612345";
+        LoginDto loginDto = LoginDto.builder().studentId(studentId).password("pw").build();
+        when(memberRepository.findByStudentId(studentId)).thenReturn(Optional.empty());
+        when(schoolLoginRepository.loginCheck(studentId, "pw")).thenReturn(true);
+        when(schoolLoginRepository.resolveRoles(studentId)).thenReturn(List.of("ROLE_USER"));
+        when(memberRepository.save(any(Member.class))).thenAnswer(inv -> {
+            Member m = inv.getArgument(0);
+            ReflectionTestUtils.setField(m, "id", 10L);
+            return m;
+        });
+        when(tokenProvider.createToken(eq("10"), any(), any())).thenReturn("access");
+        when(tokenProvider.createRefreshToken(eq("10"), any())).thenReturn("refresh");
+        when(tokenProvider.getAccessTokenExpiry(any())).thenAnswer(inv -> inv.getArgument(0, LocalDateTime.class).plusDays(1));
+        when(tokenProvider.getRefreshTokenExpiry(any())).thenAnswer(inv -> inv.getArgument(0, LocalDateTime.class).plusMonths(6));
+
+        TokenDto token = memberService.schoolLogin(loginDto, SignupSource.SUGANG);
+
+        assertTrue(token.isNewMember());
+        verify(dailyBriefService, never()).createDefaultSetting(any());
+        verify(memberRepository).save(argThat(m ->
+                m.getSignupSource() == SignupSource.SUGANG
+                        && m.getIntipJoinedAt() == null
+                        && !m.isIntipMember()
+        ));
+    }
+
+    @Test
+    @DisplayName("기 가입 intip 회원이 수강신청 출처로 로그인해도 기존 signupSource, intipJoinedAt, roles 가 유지된다")
+    public void existingIntipMemberSugangLoginPreservesState() throws Exception {
+        String studentId = "20241234";
+        LocalDateTime originalJoinedAt = LocalDateTime.of(2025, 3, 2, 10, 0);
+        Member member = createMember(studentId);
+        member.setSignupSource(SignupSource.INTIP);
+        member.markIntipJoined(originalJoinedAt);
+        ReflectionTestUtils.setField(member, "roles", List.of("ROLE_ADMIN"));
+        LoginDto loginDto = LoginDto.builder().studentId(studentId).password("pw").build();
+
+        when(memberRepository.findByStudentId(studentId)).thenReturn(Optional.of(member));
+        when(schoolLoginRepository.loginCheck(studentId, "pw")).thenReturn(true);
+        when(schoolLoginRepository.resolveRoles(studentId)).thenReturn(List.of("ROLE_USER"));
+        when(tokenProvider.createToken(eq("1"), eq(List.of("ROLE_ADMIN")), any())).thenReturn("access");
+        when(tokenProvider.createRefreshToken(eq("1"), any())).thenReturn("refresh");
+        when(tokenProvider.getAccessTokenExpiry(any())).thenAnswer(inv -> inv.getArgument(0, LocalDateTime.class).plusDays(1));
+        when(tokenProvider.getRefreshTokenExpiry(any())).thenAnswer(inv -> inv.getArgument(0, LocalDateTime.class).plusMonths(6));
+
+        TokenDto token = memberService.schoolLogin(loginDto, SignupSource.SUGANG);
+
+        assertFalse(token.isNewMember());
+        assertEquals(SignupSource.INTIP, member.getSignupSource());
+        assertEquals(originalJoinedAt, member.getIntipJoinedAt());
+        assertEquals(List.of("ROLE_ADMIN"), member.getRoles());
+        verify(memberRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("수강신청 전용 계정이 intip 출처로 로그인하면 isNewMember=true 를 반환한다")
+    public void sugangOnlyMemberIntipLoginReturnsNewMemberTrue() throws Exception {
+        String studentId = "202612345";
+        Member member = createMember(studentId);
+        member.setSignupSource(SignupSource.SUGANG);
+        ReflectionTestUtils.setField(member, "intipJoinedAt", null);
+        LoginDto loginDto = LoginDto.builder().studentId(studentId).password("pw").build();
+
+        when(memberRepository.findByStudentId(studentId)).thenReturn(Optional.of(member));
+        when(schoolLoginRepository.loginCheck(studentId, "pw")).thenReturn(true);
+        when(schoolLoginRepository.resolveRoles(studentId)).thenReturn(List.of("ROLE_USER"));
+        when(tokenProvider.createToken(eq("1"), any(), any())).thenReturn("access");
+        when(tokenProvider.createRefreshToken(eq("1"), any())).thenReturn("refresh");
+        when(tokenProvider.getAccessTokenExpiry(any())).thenAnswer(inv -> inv.getArgument(0, LocalDateTime.class).plusDays(1));
+        when(tokenProvider.getRefreshTokenExpiry(any())).thenAnswer(inv -> inv.getArgument(0, LocalDateTime.class).plusMonths(6));
+
+        TokenDto token = memberService.schoolLogin(loginDto, SignupSource.INTIP);
+
+        assertTrue(token.isNewMember());
+        assertNull(member.getIntipJoinedAt());
+    }
+
+    @Test
+    @DisplayName("수강신청 전용 계정이 약관 동의 또는 닉네임 변경 시 정식 회원으로 전환되고 DailyBriefSetting 이 생성된다")
+    public void sugangOnlyMemberTransitionsOnAgreeTermsAndNicknameChange() throws Exception {
+        Member memberForTerms = createMember("202600001");
+        memberForTerms.setSignupSource(SignupSource.SUGANG);
+        ReflectionTestUtils.setField(memberForTerms, "intipJoinedAt", null);
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(memberForTerms));
+
+        memberService.agreeTerms(1L);
+
+        assertTrue(memberForTerms.isIntipMember());
+        assertNotNull(memberForTerms.getIntipJoinedAt());
+        verify(dailyBriefService, times(1)).createDefaultSetting(memberForTerms);
+
+        Member memberForNick = createMember("202600002");
+        ReflectionTestUtils.setField(memberForNick, "id", 2L);
+        memberForNick.setSignupSource(SignupSource.SUGANG);
+        ReflectionTestUtils.setField(memberForNick, "intipJoinedAt", null);
+        when(memberRepository.findById(2L)).thenReturn(Optional.of(memberForNick));
+        when(memberRepository.existsByNickname("새닉네임")).thenReturn(false);
+
+        memberService.updateMemberNicknameFireId(2L, MemberUpdateNicknameDto.builder().nickname("새닉네임").build());
+
+        assertTrue(memberForNick.isIntipMember());
+        assertNotNull(memberForNick.getIntipJoinedAt());
+        verify(dailyBriefService, times(1)).createDefaultSetting(memberForNick);
     }
 }
