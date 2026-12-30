@@ -36,13 +36,14 @@ public interface AdminStatsRepository extends Repository<SummaryMemberLog, Long>
 """)
     List<LocalDate> findSummarizedDates(@Param("from") LocalDate from, @Param("to") LocalDate to);
 
-    @Query("SELECT m.id FROM Member m")
+    @Query("SELECT m.id FROM Member m WHERE m.deletedAt IS NULL AND m.intipJoinedAt IS NOT NULL")
     List<Long> findAllMemberIds();
 
     @Query("""
-    SELECT new kr.inuappcenterportal.inuportal.domain.stats.repository.StatsRows$MemberJoin(m.id, m.joinedAt)
+    SELECT new kr.inuappcenterportal.inuportal.domain.stats.repository.StatsRows$MemberJoin(m.id, m.intipJoinedAt)
     FROM Member m
-    WHERE m.joinedAt >= :start AND m.joinedAt < :end
+    WHERE m.intipJoinedAt IS NOT NULL
+      AND m.intipJoinedAt >= :start AND m.intipJoinedAt < :end
 """)
     List<StatsRows.MemberJoin> findMemberJoins(@Param("start") LocalDateTime start, @Param("end") LocalDateTime end);
 
