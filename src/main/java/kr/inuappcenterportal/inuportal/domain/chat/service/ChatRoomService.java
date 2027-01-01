@@ -977,17 +977,21 @@ public class ChatRoomService {
         Member member = memberRepository.findById(memberId)
                 .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
 
-        if (chatRoomAutoJoinRuleRepository != null) {
+        Optional<ChatRoomMember> existingMember = chatRoomMemberRepository.findByChatRoomAndMember(chatRoom, member);
+        boolean isAlreadyJoined = existingMember.isPresent() && existingMember.get().getStatus() == ChatMemberStatus.JOINED;
+        boolean isAdmin = member.getRoles() != null && member.getRoles().contains("ROLE_ADMIN");
+        boolean isCreator = chatRoom.getCreator() != null && chatRoom.getCreator().getId().equals(memberId);
+
+        if (!isAlreadyJoined && !isAdmin && !isCreator && chatRoomAutoJoinRuleRepository != null) {
             Optional<ChatRoomAutoJoinRule> ruleOpt = chatRoomAutoJoinRuleRepository.findByChatRoomId(roomId);
             if (ruleOpt.isPresent()) {
                 ChatRoomAutoJoinRule rule = ruleOpt.get();
                 if (!rule.isDiscoverable() && !rule.matchesMember(member)) {
-                    throw new MyException(MyErrorCode.HAS_NOT_POST_AUTHORIZATION);
+                    throw new MyException(MyErrorCode.NOT_ELIGIBLE_CHATROOM_MEMBER);
                 }
             }
         }
 
-        Optional<ChatRoomMember> existingMember = chatRoomMemberRepository.findByChatRoomAndMember(chatRoom, member);
         if (existingMember.isPresent()) {
             ChatRoomMember m = existingMember.get();
             if (m.getStatus() == ChatMemberStatus.KICKED) {
