@@ -1310,6 +1310,8 @@ public class ChatRoomService {
         return ChatRoomResponseDto.builder()
                 .id(chatRoom.getId())
                 .title(title)
+                .description(chatRoom.getDescription())
+                .thumbnailUrl(chatRoom.getThumbnailUrl())
                 .maxCapacity(chatRoom.getMaxCapacity())
                 .isAnonymous(chatRoom.getResolvedIdentityMode().isAnonymous())
                 .identityMode(chatRoom.getResolvedIdentityMode())
@@ -1320,8 +1322,10 @@ public class ChatRoomService {
                 .myHash(myHash)
                 .isOwner(isOwner)
                 .isOfficial(chatRoom.isOfficial())
+                .joinClosed(chatRoom.isJoinClosed())
                 .pushEnabled(chatRoomMember.getPushEnabled() != null ? chatRoomMember.getPushEnabled() : true)
                 .friendAlias(friendAlias)
+                .pinnedNotice(ChatPinnedNoticeDto.from(chatRoom))
                 .messages(messages)
                 .build();
     }
