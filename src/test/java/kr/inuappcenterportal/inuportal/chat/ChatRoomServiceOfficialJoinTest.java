@@ -9,6 +9,7 @@ import kr.inuappcenterportal.inuportal.domain.chat.dto.ChatRoomDelegateRequestDt
 import kr.inuappcenterportal.inuportal.domain.chat.dto.ChatRoomMemberResponseDto;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.ChatRoomResponseDto;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.OpenChatRoomResponseDto;
+import kr.inuappcenterportal.inuportal.domain.chat.dto.PublicChatMessageResponseDto;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.UnreadTotalCountResponseDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.MemberProfileResponseDto;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.AutoJoinTargetType;
@@ -516,5 +517,78 @@ class ChatRoomServiceOfficialJoinTest {
         assertThat(res.getTotalUnreadCount()).isEqualTo(3L);
         verify(chatMessageRepository, never())
                 .countByChatRoomAndIdGreaterThanAndSenderNicknameNot(closedRoom, 0L, "알림");
+    }
+
+    @Test
+    @DisplayName("getPublicMessages는 비공개 공식방·폐쇄 방을 차단하고 실명제 공개방의 발신자 실명을 마스킹한다")
+    void getPublicMessages_blocksHiddenOfficialAndClosedRoomsAndMasksRealName() {
+        Member admin = Member.builder().studentId("20200018").roles(List.of("ROLE_ADMIN")).build();
+        ReflectionTestUtils.setField(admin, "id", 3L);
+
+        ChatRoom hiddenOfficial = ChatRoom.builder()
+                .title("2026 신입생 톡방")
+                .maxCapacity(5000)
+                .identityMode(ChatIdentityMode.REAL_NAME)
+                .type(ChatRoomType.OPEN)
+                .creator(admin)
+                .isOfficial(true)
+                .build();
+        ReflectionTestUtils.setField(hiddenOfficial, "id", 43L);
+        ReflectionTestUtils.setField(hiddenOfficial, "status", ChatRoomStatus.ACTIVE);
+        ChatRoomAutoJoinRule hiddenRule = ChatRoomAutoJoinRule.builder()
+                .chatRoom(hiddenOfficial)
+                .targetType(AutoJoinTargetType.ADMISSION_YEAR)
+                .targetValue("2026")
+                .autoJoinEnabled(true)
+                .discoverable(false)
+                .build();
+
+        when(chatRoomRepository.findById(43L)).thenReturn(Optional.of(hiddenOfficial));
+        when(autoJoinRuleRepository.findByChatRoomId(43L)).thenReturn(Optional.of(hiddenRule));
+
+        assertThatThrownBy(() -> chatRoomService.getPublicMessages(43L))
+                .isInstanceOf(MyException.class)
+                .extracting("errorCode")
+                .isEqualTo(MyErrorCode.HAS_NOT_POST_AUTHORIZATION);
+
+        ChatRoom closedRoom = ChatRoom.builder()
+                .title("폐쇄된 방")
+                .maxCapacity(100)
+                .type(ChatRoomType.OPEN)
+                .creator(admin)
+                .build();
+        ReflectionTestUtils.setField(closedRoom, "id", 44L);
+        ReflectionTestUtils.setField(closedRoom, "status", ChatRoomStatus.CLOSED);
+        when(chatRoomRepository.findById(44L)).thenReturn(Optional.of(closedRoom));
+
+        assertThatThrownBy(() -> chatRoomService.getPublicMessages(44L))
+                .isInstanceOf(MyException.class)
+                .extracting("errorCode")
+                .isEqualTo(MyErrorCode.HAS_NOT_POST_AUTHORIZATION);
+
+        ChatRoom publicRealName = ChatRoom.builder()
+                .title("공개 실명방")
+                .maxCapacity(100)
+                .identityMode(ChatIdentityMode.REAL_NAME)
+                .type(ChatRoomType.OPEN)
+                .creator(admin)
+                .build();
+        ReflectionTestUtils.setField(publicRealName, "id", 45L);
+        ReflectionTestUtils.setField(publicRealName, "status", ChatRoomStatus.ACTIVE);
+        when(chatRoomRepository.findById(45L)).thenReturn(Optional.of(publicRealName));
+        when(autoJoinRuleRepository.findByChatRoomId(45L)).thenReturn(Optional.empty());
+        ChatMessage realNameMsg = ChatMessage.builder()
+                .id(1001L).chatRoom(publicRealName).sender(admin)
+                .senderNickname("홍길동").content("안녕하세요").imageCount(0).build();
+        ChatMessage systemMsg = ChatMessage.builder()
+                .id(1002L).chatRoom(publicRealName).sender(admin)
+                .senderNickname("알림").content("김신입님이 들어왔어요.").imageCount(0).build();
+        when(chatMessageRepository.findTop2ByChatRoomOrderByCreateDateDesc(publicRealName))
+                .thenReturn(List.of(systemMsg, realNameMsg));
+
+        List<PublicChatMessageResponseDto> res = chatRoomService.getPublicMessages(45L);
+        assertThat(res).hasSize(2);
+        assertThat(res.get(0).getSenderNickname()).isEqualTo("알림");
+        assertThat(res.get(1).getSenderNickname()).isEqualTo("인천대 학생");
     }
 }
