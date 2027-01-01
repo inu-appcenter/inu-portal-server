@@ -1,6 +1,7 @@
 package kr.inuappcenterportal.inuportal.domain.chat.dto;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatIdentityMode;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomType;
 import lombok.Builder;
 import lombok.Getter;
@@ -14,6 +15,7 @@ public class MyChatRoomResponseDto {
     private Long roomId;
     private String title;
     private ChatRoomType type;
+    private ChatIdentityMode identityMode;
     private String lastMessage;
     private LocalDateTime lastMessageTime;
     private long unreadCount;
@@ -28,10 +30,11 @@ public class MyChatRoomResponseDto {
     private boolean pushEnabled; // 채팅방 알림 켜짐 여부
 
     @Builder
-    public MyChatRoomResponseDto(Long roomId, String title, ChatRoomType type, String lastMessage, LocalDateTime lastMessageTime, long unreadCount, String senderName, Long senderProfileImageNumber, List<Long> participantProfileImageNumbers, boolean isOwner, boolean isOfficial, int currentParticipants, String thumbnailUrl, String friendAlias, boolean pushEnabled) {
+    public MyChatRoomResponseDto(Long roomId, String title, ChatRoomType type, ChatIdentityMode identityMode, String lastMessage, LocalDateTime lastMessageTime, long unreadCount, String senderName, Long senderProfileImageNumber, List<Long> participantProfileImageNumbers, boolean isOwner, boolean isOfficial, int currentParticipants, String thumbnailUrl, String friendAlias, boolean pushEnabled) {
         this.roomId = roomId;
         this.title = title;
         this.type = type;
+        this.identityMode = identityMode;
         this.lastMessage = lastMessage;
         this.lastMessageTime = lastMessageTime;
         this.unreadCount = unreadCount;

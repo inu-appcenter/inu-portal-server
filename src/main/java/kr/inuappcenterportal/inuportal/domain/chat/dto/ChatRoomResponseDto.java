@@ -3,6 +3,7 @@ package kr.inuappcenterportal.inuportal.domain.chat.dto;
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoom;
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatIdentityMode;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomStatus;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomType;
 import lombok.Builder;
@@ -23,6 +24,7 @@ public class ChatRoomResponseDto {
     private String thumbnailUrl;
     private int maxCapacity;
     private boolean isAnonymous;
+    private ChatIdentityMode identityMode;
     private ChatRoomType type;
     private ChatRoomStatus status;
     private int currentParticipants;
@@ -35,13 +37,14 @@ public class ChatRoomResponseDto {
     private List<ChatMessageResponseDto> messages; // 메시지 목록
 
     @Builder
-    public ChatRoomResponseDto(Long id, String title, String description, String thumbnailUrl, int maxCapacity, boolean isAnonymous, ChatRoomType type, ChatRoomStatus status, int currentParticipants, LocalDateTime createDate, String myHash, boolean isOwner, boolean isOfficial, boolean pushEnabled, String friendAlias, List<ChatMessageResponseDto> messages) {
+    public ChatRoomResponseDto(Long id, String title, String description, String thumbnailUrl, int maxCapacity, boolean isAnonymous, ChatIdentityMode identityMode, ChatRoomType type, ChatRoomStatus status, int currentParticipants, LocalDateTime createDate, String myHash, boolean isOwner, boolean isOfficial, boolean pushEnabled, String friendAlias, List<ChatMessageResponseDto> messages) {
         this.id = id;
         this.title = title;
         this.description = description;
         this.thumbnailUrl = thumbnailUrl;
         this.maxCapacity = maxCapacity;
-        this.isAnonymous = isAnonymous;
+        this.identityMode = identityMode != null ? identityMode : (isAnonymous ? ChatIdentityMode.ANONYMOUS : (type == ChatRoomType.PERSONAL ? ChatIdentityMode.REAL_NAME : ChatIdentityMode.NICKNAME));
+        this.isAnonymous = this.identityMode.isAnonymous();
         this.type = type;
         this.status = status;
         this.currentParticipants = currentParticipants;
@@ -55,13 +58,15 @@ public class ChatRoomResponseDto {
     }
 
     public static ChatRoomResponseDto of(ChatRoom chatRoom, int currentParticipants, boolean isOwner, boolean pushEnabled) {
+        ChatIdentityMode mode = chatRoom.getResolvedIdentityMode();
         return ChatRoomResponseDto.builder()
                 .id(chatRoom.getId())
                 .title(chatRoom.getTitle())
                 .description(chatRoom.getDescription())
                 .thumbnailUrl(chatRoom.getThumbnailUrl())
                 .maxCapacity(chatRoom.getMaxCapacity())
-                .isAnonymous(chatRoom.isAnonymous())
+                .isAnonymous(mode.isAnonymous())
+                .identityMode(mode)
                 .type(chatRoom.getType())
                 .status(chatRoom.getStatus())
                 .currentParticipants(currentParticipants)
@@ -73,13 +78,15 @@ public class ChatRoomResponseDto {
     }
 
     public static ChatRoomResponseDto of(ChatRoom chatRoom, int currentParticipants, String myHash, boolean isOwner, boolean pushEnabled) {
+        ChatIdentityMode mode = chatRoom.getResolvedIdentityMode();
         return ChatRoomResponseDto.builder()
                 .id(chatRoom.getId())
                 .title(chatRoom.getTitle())
                 .description(chatRoom.getDescription())
                 .thumbnailUrl(chatRoom.getThumbnailUrl())
                 .maxCapacity(chatRoom.getMaxCapacity())
-                .isAnonymous(chatRoom.isAnonymous())
+                .isAnonymous(mode.isAnonymous())
+                .identityMode(mode)
                 .type(chatRoom.getType())
                 .status(chatRoom.getStatus())
                 .currentParticipants(currentParticipants)
@@ -92,13 +99,15 @@ public class ChatRoomResponseDto {
     }
 
     public static ChatRoomResponseDto of(ChatRoom chatRoom, int currentParticipants, String myHash, boolean isOwner, boolean pushEnabled, List<ChatMessageResponseDto> messages) {
+        ChatIdentityMode mode = chatRoom.getResolvedIdentityMode();
         return ChatRoomResponseDto.builder()
                 .id(chatRoom.getId())
                 .title(chatRoom.getTitle())
                 .description(chatRoom.getDescription())
                 .thumbnailUrl(chatRoom.getThumbnailUrl())
                 .maxCapacity(chatRoom.getMaxCapacity())
-                .isAnonymous(chatRoom.isAnonymous())
+                .isAnonymous(mode.isAnonymous())
+                .identityMode(mode)
                 .type(chatRoom.getType())
                 .status(chatRoom.getStatus())
                 .currentParticipants(currentParticipants)

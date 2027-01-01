@@ -1,6 +1,7 @@
 package kr.inuappcenterportal.inuportal.domain.chat.domain;
 
 import jakarta.persistence.*;
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatIdentityMode;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomStatus;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomType;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
@@ -32,6 +33,10 @@ public class ChatRoom extends BaseTimeEntity {
     private boolean isAnonymous;
 
     @Enumerated(EnumType.STRING)
+    @Column(name = "identity_mode", nullable = false, length = 20)
+    private ChatIdentityMode identityMode = ChatIdentityMode.NICKNAME;
+
+    @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private ChatRoomType type;
 
@@ -53,17 +58,32 @@ public class ChatRoom extends BaseTimeEntity {
     private ChatRoom sourceRoom;
 
     @Builder
-    public ChatRoom(String title, String description, int maxCapacity, boolean isAnonymous, ChatRoomType type, Member creator, boolean isOfficial, String thumbnailUrl, ChatRoom sourceRoom) {
+    public ChatRoom(String title, String description, int maxCapacity, boolean isAnonymous, ChatIdentityMode identityMode, ChatRoomType type, Member creator, boolean isOfficial, String thumbnailUrl, ChatRoom sourceRoom) {
         this.title = title;
         this.description = description;
         this.maxCapacity = maxCapacity;
-        this.isAnonymous = isAnonymous;
         this.type = type;
+        this.identityMode = resolveIdentityMode(identityMode, isAnonymous, type);
+        this.isAnonymous = this.identityMode.isAnonymous();
         this.status = ChatRoomStatus.ACTIVE;
         this.creator = creator;
         this.isOfficial = isOfficial;
         this.thumbnailUrl = thumbnailUrl;
         this.sourceRoom = sourceRoom;
+    }
+
+    private static ChatIdentityMode resolveIdentityMode(ChatIdentityMode identityMode, boolean isAnonymous, ChatRoomType type) {
+        if (identityMode != null) {
+            return identityMode;
+        }
+        if (isAnonymous) {
+            return ChatIdentityMode.ANONYMOUS;
+        }
+        return type == ChatRoomType.PERSONAL ? ChatIdentityMode.REAL_NAME : ChatIdentityMode.NICKNAME;
+    }
+
+    public ChatIdentityMode getResolvedIdentityMode() {
+        return resolveIdentityMode(this.identityMode, this.isAnonymous, this.type);
     }
 
     public void close() {

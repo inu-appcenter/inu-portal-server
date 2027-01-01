@@ -50,6 +50,9 @@ public class ChatRoomMember extends BaseTimeEntity {
     @Column(name = "custom_title")
     private String customTitle;
 
+    @Column(name = "anonymous_nickname", length = 30)
+    private String anonymousNickname;
+
     @Builder
     public ChatRoomMember(ChatRoom chatRoom, Member member, String customTitle) {
         this.chatRoom = chatRoom;
@@ -61,6 +64,10 @@ public class ChatRoomMember extends BaseTimeEntity {
 
     public void updateCustomTitle(String customTitle) {
         this.customTitle = customTitle;
+    }
+
+    public void assignAnonymousNickname(String anonymousNickname) {
+        this.anonymousNickname = anonymousNickname;
     }
 
     public void leave() {
