@@ -1,5 +1,11 @@
 package kr.inuappcenterportal.inuportal.member;
 
+import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoom;
+import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoomMember;
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatMemberStatus;
+import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatRoomMemberRepository;
+import kr.inuappcenterportal.inuportal.domain.member.dto.BlockResponseDto;
+import kr.inuappcenterportal.inuportal.domain.member.model.Block;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
 import kr.inuappcenterportal.inuportal.domain.member.repository.BlockRepository;
 import kr.inuappcenterportal.inuportal.domain.member.repository.FriendRepository;
@@ -47,6 +53,8 @@ class BlockServiceTest {
     private PostRepository postRepository;
     @Mock
     private ReplyRepository replyRepository;
+    @Mock
+    private ChatRoomMemberRepository chatRoomMemberRepository;
 
     @InjectMocks
     private BlockService blockService;
@@ -153,5 +161,65 @@ class BlockServiceTest {
         blockService.blockUserByPostId(1L, 10L);
 
         verify(blockRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("같은 채팅방의 JOINED 참여자면 chatRoomMemberId로 차단할 수 있다")
+    void blockUserByChatMemberId_sameRoomJoined_success() {
+        Member blocker = memberWithId(1L, "202000001");
+        Member target = memberWithId(2L, "202000002");
+        ChatRoom room = ChatRoom.builder().title("오픈방").maxCapacity(10).isAnonymous(true).build();
+        ReflectionTestUtils.setField(room, "id", 100L);
+        ChatRoomMember targetChatMember = ChatRoomMember.builder().chatRoom(room).member(target).build();
+
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(blocker));
+        when(chatRoomMemberRepository.findById(50L)).thenReturn(Optional.of(targetChatMember));
+        when(chatRoomMemberRepository.existsByChatRoomIdAndMemberIdAndStatus(100L, 1L, ChatMemberStatus.JOINED))
+                .thenReturn(true);
+        when(blockRepository.existsByBlockerAndBlocked(blocker, target)).thenReturn(false);
+        when(friendRepository.findByRequesterAndReceiver(any(), any())).thenReturn(Optional.empty());
+
+        blockService.blockUserByChatMemberId(1L, 50L);
+
+        verify(blockRepository).save(any());
+    }
+
+    @Test
+    @DisplayName("다른 채팅방의 chatRoomMemberId로 차단 시도하면 NOT_CHATROOM_MEMBER (IDOR 방지)")
+    void blockUserByChatMemberId_otherRoomRejected() {
+        Member blocker = memberWithId(1L, "202000001");
+        Member target = memberWithId(2L, "202000002");
+        ChatRoom room = ChatRoom.builder().title("다른방").maxCapacity(10).isAnonymous(true).build();
+        ReflectionTestUtils.setField(room, "id", 200L);
+        ChatRoomMember targetChatMember = ChatRoomMember.builder().chatRoom(room).member(target).build();
+
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(blocker));
+        when(chatRoomMemberRepository.findById(50L)).thenReturn(Optional.of(targetChatMember));
+        when(chatRoomMemberRepository.existsByChatRoomIdAndMemberIdAndStatus(200L, 1L, ChatMemberStatus.JOINED))
+                .thenReturn(false);
+
+        assertThatThrownBy(() -> blockService.blockUserByChatMemberId(1L, 50L))
+                .isInstanceOf(MyException.class)
+                .extracting(e -> ((MyException) e).getErrorCode())
+                .isEqualTo(MyErrorCode.NOT_CHATROOM_MEMBER);
+
+        verify(blockRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("차단 목록 조회 시 학번이 마스킹되어 반환된다")
+    void getBlockList_returnsMaskedStudentId() {
+        Member blocker = memberWithId(1L, "202000001");
+        Member blocked = memberWithId(2L, "202001234");
+        Block block = Block.builder().blocker(blocker).blocked(blocked).build();
+        ReflectionTestUtils.setField(block, "id", 7L);
+
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(blocker));
+        when(blockRepository.findAllByBlocker(blocker)).thenReturn(List.of(block));
+
+        List<BlockResponseDto> result = blockService.getBlockList(1L);
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).getStudentId()).isEqualTo("2020***34");
     }
 }
