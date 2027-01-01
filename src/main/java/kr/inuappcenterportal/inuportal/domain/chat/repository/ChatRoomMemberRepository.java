@@ -21,7 +21,17 @@ public interface ChatRoomMemberRepository extends JpaRepository<ChatRoomMember, 
     List<ChatRoomMember> findAllByMemberAndStatus(Member member, ChatMemberStatus status);
     List<ChatRoomMember> findAllByChatRoom(ChatRoom chatRoom);
     List<ChatRoomMember> findAllByChatRoomAndStatus(ChatRoom chatRoom, ChatMemberStatus status);
+    Optional<ChatRoomMember> findFirstByChatRoomAndStatusOrderByIdAsc(ChatRoom chatRoom, ChatMemberStatus status);
     int countByChatRoomAndStatus(ChatRoom chatRoom, ChatMemberStatus status);
+
+    @Query("""
+            select m
+            from ChatRoomMember m
+            join fetch m.chatRoom
+            where m.member.id = :memberId and m.status = :status
+            """)
+    List<ChatRoomMember> findAllByMemberIdAndStatusWithRoom(@Param("memberId") Long memberId,
+                                                            @Param("status") ChatMemberStatus status);
     long countByChatRoomAndLastReadMessageIdLessThan(ChatRoom chatRoom, Long messageId);
 
     @Query("""

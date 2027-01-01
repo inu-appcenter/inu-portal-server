@@ -9,7 +9,10 @@ import kr.inuappcenterportal.inuportal.domain.firebase.repository.MemberFcmMessa
 import kr.inuappcenterportal.inuportal.domain.folder.repository.FolderRepository;
 import kr.inuappcenterportal.inuportal.domain.folderPost.repository.FolderPostRepository;
 import kr.inuappcenterportal.inuportal.domain.keyword.repository.KeywordRepository;
+import kr.inuappcenterportal.inuportal.domain.member.event.MemberWithdrawnEvent;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import kr.inuappcenterportal.inuportal.domain.member.repository.BlockRepository;
 import kr.inuappcenterportal.inuportal.domain.member.repository.FriendInviteCodeRepository;
 import kr.inuappcenterportal.inuportal.domain.member.repository.FriendRepository;
@@ -67,6 +70,9 @@ public class MemberWithdrawalService {
     private final LiveActivityInstanceRepository liveActivityInstanceRepository;
     private final MemberFcmMessageRepository memberFcmMessageRepository;
 
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
+
     @Transactional
     public void withdraw(Long memberId) {
         // 행을 잠그고 읽어서, 같은 회원의 탈퇴 요청이 동시에 와도 한 번만 처리한다.
@@ -80,6 +86,9 @@ public class MemberWithdrawalService {
         deletePersonalData(memberId);
         detachDevices(memberId);
         deleteRelationships(memberId);
+        if (eventPublisher != null) {
+            eventPublisher.publishEvent(new MemberWithdrawnEvent(memberId));
+        }
 
         member.withdraw(LocalDateTime.now());
         log.info("[회원탈퇴] 완료 memberId={}", memberId);
