@@ -47,6 +47,9 @@ public class ChatRoom extends BaseTimeEntity {
     @Column(nullable = false)
     private boolean isOfficial;
 
+    @Column(name = "join_closed", nullable = false)
+    private boolean joinClosed = false;
+
     private String thumbnailUrl;
 
     @ManyToOne(fetch = FetchType.LAZY)
@@ -88,6 +91,10 @@ public class ChatRoom extends BaseTimeEntity {
 
     public void close() {
         this.status = ChatRoomStatus.CLOSED;
+    }
+
+    public void updateJoinClosed(boolean joinClosed) {
+        this.joinClosed = joinClosed;
     }
 
     public void updateTitle(String title) {

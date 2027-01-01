@@ -602,6 +602,7 @@ public class ChatRoomService {
                             .participantProfileImageNumbers(participantProfileImageNumbers)
                             .isOwner(room.getCreator().getId().equals(memberId))
                             .isOfficial(room.isOfficial())
+                            .joinClosed(room.isJoinClosed())
                             .currentParticipants(memberCount)
                             .thumbnailUrl(room.getThumbnailUrl())
                             .friendAlias(friendAlias)
@@ -884,7 +885,7 @@ public class ChatRoomService {
         ChatRoom chatRoom = ChatRoom.builder()
                 .title(requestDto.getTitle())
                 .description(requestDto.getDescription())
-                .maxCapacity(requestDto.getMaxCapacity())
+                .maxCapacity(requestDto.getResolvedMaxCapacity())
                 .isAnonymous(identityMode.isAnonymous())
                 .identityMode(identityMode)
                 .type(requestDto.getType())
@@ -942,6 +943,9 @@ public class ChatRoomService {
                 throw new MyException(MyErrorCode.HAS_NOT_POST_AUTHORIZATION); // 강퇴당한 경우 재입장 불가
             }
             if (m.getStatus() == ChatMemberStatus.LEFT) {
+                if (chatRoom.isJoinClosed()) {
+                    throw new MyException(MyErrorCode.CHATROOM_JOIN_CLOSED);
+                }
                 int currentParticipants = chatRoomMemberRepository.countByChatRoomAndStatus(chatRoom, ChatMemberStatus.JOINED);
                 if (currentParticipants >= chatRoom.getMaxCapacity()) {
                     throw new MyException(MyErrorCode.CHATROOM_FULL);
@@ -952,6 +956,10 @@ public class ChatRoomService {
             boolean isOwner = chatRoom.getCreator().getId().equals(memberId);
             boolean pushEnabled = m.getPushEnabled() != null ? m.getPushEnabled() : true;
             return ChatRoomResponseDto.of(chatRoom, memberCount, getSenderHash(roomId, memberId), isOwner, pushEnabled);
+        }
+
+        if (chatRoom.isJoinClosed()) {
+            throw new MyException(MyErrorCode.CHATROOM_JOIN_CLOSED);
         }
 
         int totalParticipants = chatRoomMemberRepository.countByChatRoomAndStatus(chatRoom, ChatMemberStatus.JOINED);
@@ -1463,11 +1471,16 @@ public class ChatRoomService {
         }
 
         int currentParticipants = chatRoomMemberRepository.countByChatRoomAndStatus(chatRoom, ChatMemberStatus.JOINED);
-        if (requestDto.getMaxCapacity() < currentParticipants) {
+        int resolvedMaxCapacity = requestDto.getMaxCapacity() != null
+                ? requestDto.getMaxCapacity()
+                : chatRoom.getMaxCapacity();
+        if (resolvedMaxCapacity < currentParticipants) {
             throw new MyException(MyErrorCode.INVALID_INPUT); // 현재 인원보다 적게 설정 불가
         }
 
-        String thumbnailUrl = requestDto.getThumbnailUrl();
+        String thumbnailUrl = requestDto.getThumbnailUrl() != null
+                ? requestDto.getThumbnailUrl()
+                : chatRoom.getThumbnailUrl();
         if (thumbnail != null && !thumbnail.isEmpty()) {
             try {
                 thumbnailUrl = imageService.saveChatRoomThumbnail(roomId, thumbnail, imagePath);
@@ -1477,8 +1490,11 @@ public class ChatRoomService {
             }
         }
 
-        chatRoom.updateInfo(requestDto.getTitle(), requestDto.getDescription(), thumbnailUrl,
-                requestDto.getMaxCapacity());
+        chatRoom.updateInfo(requestDto.getTitle(), requestDto.getDescription(), thumbnailUrl, resolvedMaxCapacity);
+        if (requestDto.getJoinClosed() != null) {
+            chatRoom.updateJoinClosed(requestDto.getJoinClosed());
+        }
+        broadcastReadUpdate(roomId);
     }
 
     @Transactional
