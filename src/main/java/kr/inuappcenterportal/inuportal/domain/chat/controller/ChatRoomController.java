@@ -9,6 +9,8 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import kr.inuappcenterportal.inuportal.domain.chat.dto.ChatNotificationModeRequestDto;
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatNotificationMode;
 import kr.inuappcenterportal.inuportal.domain.chat.service.ChatMessageReactionService;
 import kr.inuappcenterportal.inuportal.domain.chat.service.ChatRoomNoticeService;
 import kr.inuappcenterportal.inuportal.domain.chat.service.ChatRoomService;
@@ -278,6 +280,18 @@ public class ChatRoomController {
         Long memberId = Long.parseLong(userDetails.getUsername());
         boolean isEnabled = chatRoomService.toggleRoomPush(roomId, memberId);
         return ResponseEntity.ok(ResponseDto.of(isEnabled, "채팅방 알림 설정이 " + (isEnabled ? "켜졌습니다" : "꺼졌습니다")));
+    }
+
+    @Operation(summary = "채팅방 알림 모드 변경", description = "특정 채팅방의 알림 모드를 NORMAL(일반), SILENT(무음), OFF(받지 않기) 중 하나로 설정합니다.")
+    @SecurityRequirement(name = "Auth")
+    @PatchMapping("/{roomId}/notification-mode")
+    public ResponseEntity<ResponseDto<ChatNotificationMode>> updateRoomNotificationMode(
+            @PathVariable Long roomId,
+            @Valid @RequestBody ChatNotificationModeRequestDto requestDto,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        Long memberId = Long.parseLong(userDetails.getUsername());
+        ChatNotificationMode updatedMode = chatRoomService.updateRoomNotificationMode(roomId, memberId, requestDto.getMode());
+        return ResponseEntity.ok(ResponseDto.of(updatedMode, "채팅방 알림 모드가 변경되었습니다."));
     }
 
     @Operation(summary = "실명 단체채팅방 친구 추가 초대", description = "기존 3인 이상 실명 단체채팅방에 내 친구를 추가로 초대합니다.")

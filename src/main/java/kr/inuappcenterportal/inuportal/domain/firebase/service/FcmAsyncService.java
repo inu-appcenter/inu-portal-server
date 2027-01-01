@@ -1,6 +1,7 @@
 package kr.inuappcenterportal.inuportal.domain.firebase.service;
 
 import kr.inuappcenterportal.inuportal.domain.firebase.dto.AdminNotificationDispatch;
+import kr.inuappcenterportal.inuportal.domain.firebase.dto.ChatPushPayload;
 import lombok.RequiredArgsConstructor;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
@@ -74,5 +75,10 @@ public class FcmAsyncService {
     @Async("messageExecutor")
     public void sendAsyncChatNotification(List<Long> memberIds, String title, String body, Long chatRoomId, boolean isMuted) {
         fcmService.sendChatNotification(memberIds, title, body, chatRoomId, isMuted);
+    }
+
+    @Async("messageExecutor")
+    public void sendAsyncChatNotification(List<Long> memberIds, ChatPushPayload payload) {
+        fcmService.sendChatNotification(memberIds, payload);
     }
 }

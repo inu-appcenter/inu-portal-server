@@ -5,6 +5,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import kr.inuappcenterportal.inuportal.domain.member.enums.MemberType;
 import kr.inuappcenterportal.inuportal.domain.member.enums.SignupSource;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatNotificationMode;
 import kr.inuappcenterportal.inuportal.domain.department.enums.Department;
 import lombok.Builder;
 import lombok.Getter;
@@ -59,6 +60,9 @@ public class MemberResponseDto {
     @Schema(description = "전체 채팅 알림 수신 여부")
     private Boolean chatPushEnabled;
 
+    @Schema(description = "전체 채팅 알림 모드 (NORMAL, SILENT, OFF)")
+    private ChatNotificationMode chatNotificationMode;
+
     @Schema(description = "주변 친구 찾기 위치 노출 여부")
     private Boolean nearbyVisibility;
 
@@ -112,7 +116,8 @@ public class MemberResponseDto {
         this.joinedAt = member.getJoinedAt();
         this.profileModifiedAt = member.getProfileModifiedAt();
         this.lastSeenAt = member.getLastSeenAt();
-        this.chatPushEnabled = member.getChatPushEnabled();
+        this.chatNotificationMode = member.getResolvedChatNotificationMode();
+        this.chatPushEnabled = (this.chatNotificationMode != ChatNotificationMode.OFF);
         this.nearbyVisibility = Boolean.TRUE.equals(member.getNearbyVisibility());
         this.memberType = member.getMemberType();
         this.onboardingCompleted = Boolean.TRUE.equals(member.getOnboardingCompleted());

@@ -43,7 +43,9 @@ public interface ChatRoomAutoJoinRuleRepository extends JpaRepository<ChatRoomAu
             where c.status = kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomStatus.ACTIVE
               and r.targetType = :targetType
               and ((:targetValue is null and r.targetValue is null) or r.targetValue = :targetValue)
+              and ((:targetAdmissionYear is null and r.targetAdmissionYear is null) or r.targetAdmissionYear = :targetAdmissionYear)
             """)
     boolean existsActiveRuleByTarget(@Param("targetType") AutoJoinTargetType targetType,
-                                     @Param("targetValue") String targetValue);
+                                     @Param("targetValue") String targetValue,
+                                     @Param("targetAdmissionYear") String targetAdmissionYear);
 }

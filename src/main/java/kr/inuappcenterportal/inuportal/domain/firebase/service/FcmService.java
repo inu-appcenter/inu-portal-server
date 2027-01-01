@@ -3,6 +3,7 @@ package kr.inuappcenterportal.inuportal.domain.firebase.service;
 import com.google.firebase.messaging.*;
 import kr.inuappcenterportal.inuportal.domain.department.enums.Department;
 import kr.inuappcenterportal.inuportal.domain.firebase.dto.AdminNotificationDispatch;
+import kr.inuappcenterportal.inuportal.domain.firebase.dto.ChatPushPayload;
 import kr.inuappcenterportal.inuportal.domain.firebase.dto.LiveActivityStartPush;
 import kr.inuappcenterportal.inuportal.domain.firebase.dto.TrackedNotificationDispatch;
 import kr.inuappcenterportal.inuportal.domain.firebase.dto.req.AdminNotificationRequest;
@@ -883,6 +884,22 @@ public class FcmService {
      */
     @Transactional(readOnly = true)
     public void sendChatNotification(List<Long> memberIds, String title, String body, Long chatRoomId, boolean isMuted) {
+        ChatPushPayload payload = ChatPushPayload.builder()
+                .title(title)
+                .body(body)
+                .senderName(title)
+                .rawMessage(body)
+                .chatRoomId(chatRoomId)
+                .isGroup(false)
+                .isMuted(isMuted)
+                .sentAt(System.currentTimeMillis())
+                .badgeCount(null)
+                .build();
+        sendChatNotification(memberIds, payload);
+    }
+
+    @Transactional(readOnly = true)
+    public void sendChatNotification(List<Long> memberIds, ChatPushPayload payload) {
         if (memberIds == null || memberIds.isEmpty()) {
             return;
         }
@@ -893,7 +910,7 @@ public class FcmService {
 
         List<String> tokenStrings = tokens.stream().map(FcmToken::getToken).toList();
         for (List<String> batchTokens : fcmDispatchGate.chunk(tokenStrings)) {
-            MulticastMessage message = createChatMessage(batchTokens, title, body, chatRoomId, isMuted);
+            MulticastMessage message = createChatMessage(batchTokens, payload);
             long startNanos = System.nanoTime();
             int batchSuccess = 0;
             int batchFailure = 0;
@@ -901,18 +918,19 @@ public class FcmService {
                 BatchResponse response = fcmDispatchGate.send(message);
                 batchSuccess = response.getSuccessCount();
                 batchFailure = response.getFailureCount();
-                log.info("Chat push sent: room={}, isMuted={}, targets={}, success={}, failure={}",
-                        chatRoomId, isMuted, batchTokens.size(), batchSuccess, batchFailure);
+                log.info("Chat push sent: room={}, isMuted={}, isGroup={}, badge={}, targets={}, success={}, failure={}",
+                        payload.chatRoomId(), payload.isMuted(), payload.isGroup(), payload.badgeCount(),
+                        batchTokens.size(), batchSuccess, batchFailure);
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
                 batchFailure = batchTokens.size();
-                log.warn("Chat push interrupted: room={}, undelivered={}", chatRoomId, batchTokens.size());
+                log.warn("Chat push interrupted: room={}, undelivered={}", payload.chatRoomId(), batchTokens.size());
                 fcmMetrics.recordBatch("CHAT", batchTokens.size(), 0, batchFailure, System.nanoTime() - startNanos);
                 break;
             } catch (Exception e) {
                 batchFailure = batchTokens.size();
                 log.error("Chat push failed: room={}, isMuted={}, targets={}, error={}",
-                        chatRoomId, isMuted, batchTokens.size(), e.getMessage(), e);
+                        payload.chatRoomId(), payload.isMuted(), batchTokens.size(), e.getMessage(), e);
             }
             fcmMetrics.recordBatch("CHAT", batchTokens.size(), batchSuccess, batchFailure, System.nanoTime() - startNanos);
         }
@@ -923,31 +941,37 @@ public class FcmService {
      *
      * <p>Android: <b>data-only</b>. notification 블록이 있으면 OS가 알림을 직접 그려
      * 버리고 앱의 백그라운드 메시지 핸들러가 실행되지 않는다. 그러면 앱이 채팅방
-     * 단위로 알림을 묶는(groupId + group summary) 코드를 돌릴 기회 자체가 없다.
+     * 단위로 알림을 묶는(MessagingStyle / group) 코드를 돌릴 기회 자체가 없다.
      * 제목/본문/채널 선택에 필요한 값은 전부 data로 내려보내고, 실제 노출은 앱이
-     * 한다. data-only가 backgrounded 상태에서도 배달되도록 priority는 HIGH.
+     * 한다. data-only가 backgrounded 상태에서도 지연 없이 배달되도록 priority는 HIGH.
      *
      * <p>iOS: 반대로 앱이 손댈 수 있는 게 없다. 백그라운드/종료 상태의 알림은 APNs가
-     * aps 블록 그대로 그리므로 스레드 묶음은 서버가 넣는 {@code thread-id}가 유일한
-     * 경로다. 그래서 alert/sound/thread-id를 aps에 직접 싣는다.
+     * aps 블록 그대로 그리므로 스레드 묶음은 서버가 넣는 {@code thread-id}, 무음 알림은
+     * {@code interruption-level: passive}와 {@code apns-priority: 5}, 앱 아이콘 배지는
+     * {@code badge}로 제어한다.
      *
-     * <p>따라서 모든 플랫폼에 함께 나가는 최상위 {@code setNotification}은 쓰지 않는다
-     * (그걸 쓰면 Android도 notification 페이로드를 받아 위 전제가 깨진다).
+     * <p>따라서 모든 플랫폼에 함께 나가는 최상위 {@code setNotification}은 쓰지 않는다.
      */
-    private MulticastMessage createChatMessage(List<String> tokens, String title, String body, Long chatRoomId, boolean isMuted) {
-        String roomIdStr = String.valueOf(chatRoomId);
+    MulticastMessage createChatMessage(List<String> tokens, ChatPushPayload payload) {
+        String roomIdStr = String.valueOf(payload.chatRoomId());
+        String senderName = payload.senderName() != null ? payload.senderName() : payload.title();
+        String rawMessage = payload.rawMessage() != null ? payload.rawMessage() : payload.body();
 
         Aps.Builder apsBuilder = Aps.builder()
                 // 앱의 포그라운드 표시 경로도 chatRoomId를 그대로 threadId로 쓴다.
-                // 접두사를 붙이면 포그라운드에서 받은 알림과 백그라운드에서 받은
-                // 알림이 서로 다른 스레드로 갈라져 묶이지 않는다.
                 .setThreadId(roomIdStr)
                 .setAlert(ApsAlert.builder()
-                        .setTitle(title)
-                        .setBody(body)
+                        .setTitle(payload.title())
+                        .setBody(payload.body())
                         .build());
 
-        if (!isMuted) {
+        if (payload.badgeCount() != null) {
+            apsBuilder.setBadge(Math.max(0, payload.badgeCount()));
+        }
+
+        if (payload.isMuted()) {
+            apsBuilder.putCustomData("interruption-level", "passive");
+        } else {
             apsBuilder.setSound("default");
         }
 
@@ -957,17 +981,23 @@ public class FcmService {
                 .putData("type", "CHAT")
                 .putData("chatRoomId", roomIdStr)
                 // Android는 notification 블록이 없으므로 표시용 문구도 data로 내려준다
-                .putData("chatRoomName", title)
-                .putData("messageText", body)
+                .putData("chatRoomName", payload.title())
+                .putData("messageText", payload.body())
+                // MessagingStyle 확장 필드 (구버전 앱은 무시, 신버전 앱이 우선 사용)
+                .putData("senderName", senderName)
+                .putData("rawMessage", rawMessage)
+                .putData("isGroup", String.valueOf(payload.isGroup()))
+                .putData("sentAt", String.valueOf(payload.sentAt()))
                 // 채널(소리/무음) 선택은 앱이 이 값으로 판단한다
-                .putData("muted", String.valueOf(isMuted))
+                .putData("muted", String.valueOf(payload.isMuted()))
                 // 라우팅 정보는 data 블록에만 포함 (채팅방은 path param 형태)
                 .putData("path", "/chat/" + roomIdStr)
                 .setAndroidConfig(AndroidConfig.builder()
                         .setPriority(AndroidConfig.Priority.HIGH)
                         .build())
                 .setApnsConfig(ApnsConfig.builder()
-                        .putHeader("apns-priority", "10")
+                        .putHeader("apns-push-type", "alert")
+                        .putHeader("apns-priority", payload.isMuted() ? "5" : "10")
                         .setAps(apsBuilder.build())
                         .build())
                 .build();

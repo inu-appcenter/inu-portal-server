@@ -17,6 +17,8 @@ import kr.inuappcenterportal.inuportal.domain.member.dto.OnboardingRequestDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.MergeFreshmanRequestDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.MergeFreshmanResponseDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.SyncAcademicRequestDto;
+import kr.inuappcenterportal.inuportal.domain.chat.dto.ChatNotificationModeRequestDto;
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatNotificationMode;
 import kr.inuappcenterportal.inuportal.domain.member.dto.LoginDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.MemberResponseDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.MemberUpdateNicknameDto;
@@ -135,6 +137,11 @@ public interface MemberApiSpecification {
 
     @Operation(summary = "전체 채팅 푸시 알림 설정 토글", description = "전체 채팅 푸시 알림을 켜거나 끕니다.")
     ResponseEntity<ResponseDto<Boolean>> toggleChatPush(@Parameter(hidden = true) @AuthenticationPrincipal Member member);
+
+    @Operation(summary = "전체 채팅 알림 모드 변경", description = "전체 채팅 알림 모드를 NORMAL(일반), SILENT(무음), OFF(받지 않기) 중 하나로 설정합니다.")
+    ResponseEntity<ResponseDto<ChatNotificationMode>> updateChatNotificationMode(
+            @Parameter(hidden = true) @AuthenticationPrincipal Member member,
+            @Valid @RequestBody ChatNotificationModeRequestDto requestDto);
 
     @Operation(summary = "주변 친구 찾기 위치 노출 설정 변경", description = "주변 친구 찾기 기능의 위치 노출 여부를 설정합니다.")
     @ApiResponses({

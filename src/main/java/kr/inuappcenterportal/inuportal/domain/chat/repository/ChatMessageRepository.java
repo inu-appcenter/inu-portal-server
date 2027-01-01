@@ -17,6 +17,18 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
     Optional<ChatMessage> findTopByChatRoomOrderByCreateDateDesc(ChatRoom chatRoom);
     long countByChatRoomAndIdGreaterThan(ChatRoom chatRoom, Long lastReadMessageId);
 
+    @Query("""
+            SELECT crm.member.id, COUNT(cm.id)
+            FROM ChatRoomMember crm
+            JOIN ChatMessage cm ON cm.chatRoom = crm.chatRoom
+            WHERE crm.member.id IN :memberIds
+              AND crm.status = kr.inuappcenterportal.inuportal.domain.chat.enums.ChatMemberStatus.JOINED
+              AND crm.chatRoom.status = kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomStatus.ACTIVE
+              AND cm.id > COALESCE(crm.lastReadMessageId, 0L)
+            GROUP BY crm.member.id
+            """)
+    List<Object[]> countTotalUnreadByMemberIds(@Param("memberIds") List<Long> memberIds);
+
     @Modifying(flushAutomatically = true)
     @Query("UPDATE ChatMessage m SET m.sender = :target WHERE m.sender = :source")
     int transferSender(@Param("source") Member source, @Param("target") Member target);
