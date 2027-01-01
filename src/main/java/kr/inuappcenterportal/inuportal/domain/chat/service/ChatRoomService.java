@@ -38,6 +38,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.DigestUtils;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 
 import javax.crypto.Mac;
@@ -1508,29 +1509,72 @@ public class ChatRoomService {
         Page<ChatRoom> chatRooms = chatRoomRepository.findOpenChatRooms(search, pageable);
 
         Set<Long> joinedRoomIds = new HashSet<>();
+        List<ChatRoom> eligibleHiddenOfficials = new ArrayList<>();
         if (memberId != null) {
             Member member = memberRepository.findById(memberId)
                     .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
             joinedRoomIds = chatRoomMemberRepository.findAllByMemberAndStatus(member, ChatMemberStatus.JOINED)
                     .stream().map(cm -> cm.getChatRoom().getId()).collect(Collectors.toSet());
+
+            if (pageable.getPageNumber() == 0 && chatRoomAutoJoinRuleRepository != null) {
+                Set<Long> kickedRoomIds = chatRoomMemberRepository.findAllByMemberAndStatus(member, ChatMemberStatus.KICKED)
+                        .stream().map(cm -> cm.getChatRoom().getId()).collect(Collectors.toSet());
+                String normalizedSearch = search != null ? search.trim().toLowerCase() : "";
+                List<ChatRoomAutoJoinRule> hiddenRules = chatRoomAutoJoinRuleRepository.findAllHiddenActiveRulesWithChatRoom();
+                for (ChatRoomAutoJoinRule rule : hiddenRules) {
+                    ChatRoom room = rule.getChatRoom();
+                    if (room == null || room.getStatus() != ChatRoomStatus.ACTIVE || room.isJoinClosed()) {
+                        continue;
+                    }
+                    if (joinedRoomIds.contains(room.getId()) || kickedRoomIds.contains(room.getId())) {
+                        continue;
+                    }
+                    if (!rule.matchesMember(member)) {
+                        continue;
+                    }
+                    if (!normalizedSearch.isEmpty()
+                            && (room.getTitle() == null || !room.getTitle().toLowerCase().contains(normalizedSearch))) {
+                        continue;
+                    }
+                    eligibleHiddenOfficials.add(room);
+                }
+                eligibleHiddenOfficials.sort(Comparator.comparing(
+                        ChatRoom::getCreateDate, Comparator.nullsLast(Comparator.reverseOrder())));
+            }
+        }
+
+        List<ChatRoom> combinedRooms = new ArrayList<>(eligibleHiddenOfficials.size() + chatRooms.getContent().size());
+        Set<Long> seenRoomIds = new HashSet<>();
+        for (ChatRoom room : eligibleHiddenOfficials) {
+            if (seenRoomIds.add(room.getId())) {
+                combinedRooms.add(room);
+            }
+        }
+        int prependedCount = combinedRooms.size();
+        for (ChatRoom room : chatRooms.getContent()) {
+            if (seenRoomIds.add(room.getId())) {
+                combinedRooms.add(room);
+            }
         }
 
         final Set<Long> finalJoinedRoomIds = joinedRoomIds;
-        List<Long> roomIds = chatRooms.getContent().stream().map(ChatRoom::getId).toList();
+        List<Long> roomIds = combinedRooms.stream().map(ChatRoom::getId).toList();
         Map<Long, Integer> participantCountMap = new HashMap<>();
         if (!roomIds.isEmpty()) {
             chatRoomMemberRepository.countParticipantsByRoomIds(roomIds, ChatMemberStatus.JOINED)
                     .forEach(row -> participantCountMap.put((Long) row[0], ((Number) row[1]).intValue()));
         }
 
-        return chatRooms.map(room -> {
+        List<OpenChatRoomResponseDto> dtos = combinedRooms.stream().map(room -> {
             int participantCount = participantCountMap.getOrDefault(room.getId(), 0);
             String ownerNickname = (memberId == null && room.getResolvedIdentityMode() == ChatIdentityMode.REAL_NAME)
                     ? "인천대 학생"
                     : getDisplayNickname(room, room.getCreator());
             boolean isJoined = finalJoinedRoomIds.contains(room.getId());
             return OpenChatRoomResponseDto.of(room, participantCount, ownerNickname, isJoined);
-        });
+        }).toList();
+
+        return new PageImpl<>(dtos, pageable, chatRooms.getTotalElements() + prependedCount);
     }
 
     private String getDisplayNickname(ChatRoom chatRoom, Member member) {

@@ -23,6 +23,15 @@ public interface ChatRoomAutoJoinRuleRepository extends JpaRepository<ChatRoomAu
     @Query("""
             select r from ChatRoomAutoJoinRule r
             join fetch r.chatRoom c
+            where r.discoverable = false
+              and c.status = kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomStatus.ACTIVE
+              and c.joinClosed = false
+            """)
+    List<ChatRoomAutoJoinRule> findAllHiddenActiveRulesWithChatRoom();
+
+    @Query("""
+            select r from ChatRoomAutoJoinRule r
+            join fetch r.chatRoom c
             order by r.id desc
             """)
     List<ChatRoomAutoJoinRule> findAllWithChatRoomOrderByIdDesc();

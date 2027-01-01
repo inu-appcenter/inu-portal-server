@@ -5,10 +5,13 @@ import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoom;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoomAutoJoinRule;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoomMember;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.ChatRoomResponseDto;
+import kr.inuappcenterportal.inuportal.domain.chat.dto.OpenChatRoomResponseDto;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.AutoJoinTargetType;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatIdentityMode;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatMemberStatus;
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomStatus;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomType;
+import kr.inuappcenterportal.inuportal.domain.member.enums.MemberType;
 import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatMessageRepository;
 import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatRoomAutoJoinRuleRepository;
 import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatRoomMemberRepository;
@@ -30,9 +33,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.LocalDateTime;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 
@@ -142,5 +150,72 @@ class ChatRoomServiceOfficialJoinTest {
                 .isInstanceOf(MyException.class)
                 .extracting("errorCode")
                 .isEqualTo(MyErrorCode.NOT_ELIGIBLE_CHATROOM_MEMBER);
+    }
+
+    @Test
+    @DisplayName("신입생이 나간 비공개 신입생 공식방은 본인 둘러보기(getOpenChatRooms) 맨 위에 노출되고, 재학생에게는 숨겨진다")
+    void getOpenChatRooms_prependsEligibleHiddenOfficialOnlyForEligibleUnjoinedMember() {
+        Member admin = Member.builder().studentId("20200018").roles(List.of("ROLE_ADMIN")).build();
+        ReflectionTestUtils.setField(admin, "id", 3L);
+        Member freshman = Member.builder().studentId("20260001").roles(List.of("ROLE_USER")).build();
+        ReflectionTestUtils.setField(freshman, "id", 85L);
+        ReflectionTestUtils.setField(freshman, "memberType", MemberType.FRESHMAN);
+        ReflectionTestUtils.setField(freshman, "intipJoinedAt", LocalDateTime.now());
+        Member student = Member.builder().studentId("20250001").roles(List.of("ROLE_USER")).build();
+        ReflectionTestUtils.setField(student, "id", 6L);
+        ReflectionTestUtils.setField(student, "memberType", MemberType.STUDENT);
+        ReflectionTestUtils.setField(student, "intipJoinedAt", LocalDateTime.now());
+
+        ChatRoom officialRoom = ChatRoom.builder()
+                .title("2026 신입생 공식 단톡방")
+                .maxCapacity(5000)
+                .identityMode(ChatIdentityMode.REAL_NAME)
+                .type(ChatRoomType.OPEN)
+                .creator(admin)
+                .isOfficial(true)
+                .build();
+        ReflectionTestUtils.setField(officialRoom, "id", 43L);
+        ReflectionTestUtils.setField(officialRoom, "status", ChatRoomStatus.ACTIVE);
+        ReflectionTestUtils.setField(officialRoom, "createDate", LocalDateTime.now());
+
+        ChatRoomAutoJoinRule rule = ChatRoomAutoJoinRule.builder()
+                .chatRoom(officialRoom)
+                .targetType(AutoJoinTargetType.FRESHMAN)
+                .autoJoinEnabled(true)
+                .discoverable(false)
+                .build();
+
+        PageRequest pageable = PageRequest.of(0, 20);
+        when(chatRoomRepository.findOpenChatRooms(null, pageable))
+                .thenReturn(new PageImpl<>(Collections.emptyList(), pageable, 0));
+        when(autoJoinRuleRepository.findAllHiddenActiveRulesWithChatRoom()).thenReturn(List.of(rule));
+
+        // 1. 나간 신입생 → 맨 위에 노출
+        when(memberRepository.findById(85L)).thenReturn(Optional.of(freshman));
+        when(chatRoomMemberRepository.findAllByMemberAndStatus(freshman, ChatMemberStatus.JOINED)).thenReturn(List.of());
+        when(chatRoomMemberRepository.findAllByMemberAndStatus(freshman, ChatMemberStatus.KICKED)).thenReturn(List.of());
+        when(chatRoomMemberRepository.countParticipantsByRoomIds(List.of(43L), ChatMemberStatus.JOINED))
+                .thenReturn(List.<Object[]>of(new Object[]{43L, 1L}));
+
+        Page<OpenChatRoomResponseDto> freshmanLeftPage = chatRoomService.getOpenChatRooms(85L, null, pageable);
+        assertThat(freshmanLeftPage.getContent()).hasSize(1);
+        assertThat(freshmanLeftPage.getContent().get(0).getRoomId()).isEqualTo(43L);
+        assertThat(freshmanLeftPage.getContent().get(0).isOfficial()).isTrue();
+        assertThat(freshmanLeftPage.getContent().get(0).isJoined()).isFalse();
+
+        // 2. 이미 참여 중인 신입생 → 중복 노출되지 않음
+        ChatRoomMember joinedMembership = ChatRoomMember.builder().chatRoom(officialRoom).member(freshman).build();
+        when(chatRoomMemberRepository.findAllByMemberAndStatus(freshman, ChatMemberStatus.JOINED)).thenReturn(List.of(joinedMembership));
+
+        Page<OpenChatRoomResponseDto> freshmanJoinedPage = chatRoomService.getOpenChatRooms(85L, null, pageable);
+        assertThat(freshmanJoinedPage.getContent()).isEmpty();
+
+        // 3. 비대상 재학생 → 숨김
+        when(memberRepository.findById(6L)).thenReturn(Optional.of(student));
+        when(chatRoomMemberRepository.findAllByMemberAndStatus(student, ChatMemberStatus.JOINED)).thenReturn(List.of());
+        when(chatRoomMemberRepository.findAllByMemberAndStatus(student, ChatMemberStatus.KICKED)).thenReturn(List.of());
+
+        Page<OpenChatRoomResponseDto> studentPage = chatRoomService.getOpenChatRooms(6L, null, pageable);
+        assertThat(studentPage.getContent()).isEmpty();
     }
 }
