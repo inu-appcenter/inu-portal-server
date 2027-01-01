@@ -4,7 +4,10 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import kr.inuappcenterportal.inuportal.domain.chat.dto.AdminChatRoomPresetPreviewItemDto;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.AdminChatRoomPresetRequestDto;
+import kr.inuappcenterportal.inuportal.domain.chat.dto.AdminEligibleCountPreviewRequestDto;
+import kr.inuappcenterportal.inuportal.domain.chat.dto.AdminEligibleCountPreviewResponseDto;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.AdminOfficialChatRoomCreateRequestDto;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.AdminOfficialChatRoomResponseDto;
 import kr.inuappcenterportal.inuportal.domain.chat.service.OfficialChatRoomService;
@@ -41,6 +44,20 @@ public class AdminChatRoomController {
         Long adminId = Long.parseLong(userDetails.getUsername());
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ResponseDto.of(officialChatRoomService.createOfficialRoom(requestDto, adminId)));
+    }
+
+    @Operation(summary = "단건 생성 대상자 수 미리보기")
+    @PostMapping("/preview-eligible-count")
+    public ResponseEntity<ResponseDto<AdminEligibleCountPreviewResponseDto>> previewEligibleCount(
+            @Valid @RequestBody AdminEligibleCountPreviewRequestDto requestDto) {
+        return ResponseEntity.ok(ResponseDto.of(officialChatRoomService.previewEligibleCount(requestDto)));
+    }
+
+    @Operation(summary = "일괄 생성 미리보기 (DB 저장 없음)")
+    @PostMapping("/presets/preview")
+    public ResponseEntity<ResponseDto<List<AdminChatRoomPresetPreviewItemDto>>> previewPresetRooms(
+            @Valid @RequestBody AdminChatRoomPresetRequestDto requestDto) {
+        return ResponseEntity.ok(ResponseDto.of(officialChatRoomService.previewPresetRooms(requestDto)));
     }
 
     @Operation(summary = "신학기 프리셋 일괄 생성 (신입생/단과대/학과)")

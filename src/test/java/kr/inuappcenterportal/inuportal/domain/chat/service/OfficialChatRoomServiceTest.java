@@ -3,7 +3,10 @@ package kr.inuappcenterportal.inuportal.domain.chat.service;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoom;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoomAutoJoinRule;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoomMember;
+import kr.inuappcenterportal.inuportal.domain.chat.dto.AdminChatRoomPresetPreviewItemDto;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.AdminChatRoomPresetRequestDto;
+import kr.inuappcenterportal.inuportal.domain.chat.dto.AdminEligibleCountPreviewRequestDto;
+import kr.inuappcenterportal.inuportal.domain.chat.dto.AdminEligibleCountPreviewResponseDto;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.AutoJoinTargetType;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatIdentityMode;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatMemberStatus;
@@ -14,6 +17,7 @@ import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatRoomRepository
 import kr.inuappcenterportal.inuportal.domain.department.enums.College;
 import kr.inuappcenterportal.inuportal.domain.department.model.SchoolDepartment;
 import kr.inuappcenterportal.inuportal.domain.department.repository.SchoolDepartmentRepository;
+import kr.inuappcenterportal.inuportal.domain.member.enums.MemberType;
 import kr.inuappcenterportal.inuportal.domain.member.event.MemberAffiliationChangedEvent;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
 import kr.inuappcenterportal.inuportal.domain.member.repository.MemberRepository;
@@ -167,7 +171,7 @@ class OfficialChatRoomServiceTest {
     void createPresetRooms_freshmanYear_skipsDuplicate() {
         Member admin = member(1L, "202000001", null);
         when(memberRepository.findById(1L)).thenReturn(Optional.of(admin));
-        when(autoJoinRuleRepository.existsActiveRuleByTarget(AutoJoinTargetType.ADMISSION_YEAR, "2027"))
+        when(autoJoinRuleRepository.existsActiveRuleByTarget(AutoJoinTargetType.ADMISSION_YEAR, "2027", null))
                 .thenReturn(true);
 
         AdminChatRoomPresetRequestDto dto = new AdminChatRoomPresetRequestDto();
@@ -179,5 +183,93 @@ class OfficialChatRoomServiceTest {
         assertThat(result.createdCount()).isEqualTo(0);
         assertThat(result.skippedCount()).isEqualTo(1);
         verify(chatRoomRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("학과 + 입학년도 교집합 규칙은 해당 학과이면서 해당 연도인 수험번호 신입생/포털 재학생만 매칭한다")
+    void departmentAndAdmissionYearIntersection_matchesOnlyBoth() {
+        SchoolDepartment cse = SchoolDepartment.create("0000077", "컴퓨터공학부", 2026, "1");
+        SchoolDepartment biz = SchoolDepartment.create("JA01", "경영학부", 2026, "1");
+
+        Member cseFreshman2026 = member(1L, "FRESHMAN_TMP_1", cse);
+        ReflectionTestUtils.setField(cseFreshman2026, "memberType", MemberType.FRESHMAN);
+        ReflectionTestUtils.setField(cseFreshman2026, "freshmanExpiresAt", LocalDateTime.of(2026, 3, 31, 23, 59, 59));
+        Member cseStudent2026 = member(2L, "202600001", cse);
+        Member cseStudent2025 = member(3L, "202500001", cse);
+        Member bizStudent2026 = member(4L, "202600002", biz);
+
+        when(memberRepository.findAllActive()).thenReturn(List.of(cseFreshman2026, cseStudent2026, cseStudent2025, bizStudent2026));
+
+        AdminEligibleCountPreviewRequestDto req = new AdminEligibleCountPreviewRequestDto();
+        ReflectionTestUtils.setField(req, "targetType", AutoJoinTargetType.SCHOOL_DEPARTMENT);
+        ReflectionTestUtils.setField(req, "targetValue", "0000077");
+        ReflectionTestUtils.setField(req, "targetAdmissionYear", "2026");
+
+        AdminEligibleCountPreviewResponseDto res = officialChatRoomService.previewEligibleCount(req);
+        assertThat(res.eligibleCount()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("일괄 생성 미리보기는 DB 저장 없이 예상 인원/중복 여부와 '공식' 문구가 빠진 기본 설명을 반환한다")
+    void previewPresetRooms_returnsPreviewWithoutSavingAndWithoutOfficialWord() {
+        SchoolDepartment cse = SchoolDepartment.create("0000077", "컴퓨터공학부", 2026, "1");
+        SchoolDepartment biz = SchoolDepartment.create("JA01", "경영학부", 2026, "1");
+        Member cseStudent2026 = member(1L, "202600001", cse);
+        Member cseStudent2025 = member(2L, "202500001", cse);
+
+        when(schoolDepartmentRepository.findAllByActiveTrueOrderByNameAscCodeAsc()).thenReturn(List.of(cse, biz));
+        when(memberRepository.findAllActive()).thenReturn(List.of(cseStudent2026, cseStudent2025));
+        when(autoJoinRuleRepository.existsActiveRuleByTarget(AutoJoinTargetType.SCHOOL_DEPARTMENT, "0000077", "2026"))
+                .thenReturn(true);
+        when(autoJoinRuleRepository.existsActiveRuleByTarget(AutoJoinTargetType.SCHOOL_DEPARTMENT, "JA01", "2026"))
+                .thenReturn(false);
+
+        AdminChatRoomPresetRequestDto dto = new AdminChatRoomPresetRequestDto();
+        ReflectionTestUtils.setField(dto, "presetType", AdminChatRoomPresetRequestDto.PresetType.ALL_DEPARTMENTS);
+        ReflectionTestUtils.setField(dto, "admissionYear", 2026);
+
+        List<AdminChatRoomPresetPreviewItemDto> preview = officialChatRoomService.previewPresetRooms(dto);
+
+        assertThat(preview).hasSize(2);
+        assertThat(preview.get(0).title()).isEqualTo("2026 컴퓨터공학부 톡방");
+        assertThat(preview.get(0).description()).doesNotContain("공식");
+        assertThat(preview.get(0).eligibleCount()).isEqualTo(1);
+        assertThat(preview.get(0).alreadyExists()).isTrue();
+        assertThat(preview.get(1).title()).isEqualTo("2026 경영학부 톡방");
+        assertThat(preview.get(1).alreadyExists()).isFalse();
+        verify(chatRoomRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("선택한 학과(selectedTargetValues)만 커스텀 제목 템플릿으로 생성한다")
+    void createPresetRooms_createsOnlySelectedTargetsWithCustomTemplate() {
+        SchoolDepartment cse = SchoolDepartment.create("0000077", "컴퓨터공학부", 2026, "1");
+        SchoolDepartment biz = SchoolDepartment.create("JA01", "경영학부", 2026, "1");
+        Member admin = member(1L, "202000001", null);
+
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(admin));
+        when(schoolDepartmentRepository.findAllByActiveTrueOrderByNameAscCodeAsc()).thenReturn(List.of(cse, biz));
+        when(autoJoinRuleRepository.existsActiveRuleByTarget(AutoJoinTargetType.SCHOOL_DEPARTMENT, "JA01", "2026"))
+                .thenReturn(false);
+        when(chatRoomRepository.save(any(ChatRoom.class))).thenAnswer(inv -> {
+            ChatRoom r = inv.getArgument(0);
+            ReflectionTestUtils.setField(r, "id", 99L);
+            return r;
+        });
+
+        AdminChatRoomPresetRequestDto dto = new AdminChatRoomPresetRequestDto();
+        ReflectionTestUtils.setField(dto, "presetType", AdminChatRoomPresetRequestDto.PresetType.ALL_DEPARTMENTS);
+        ReflectionTestUtils.setField(dto, "admissionYear", 2026);
+        ReflectionTestUtils.setField(dto, "selectedTargetValues", List.of("JA01"));
+        ReflectionTestUtils.setField(dto, "titleTemplate", "{year}학번 {name} 신입생방");
+        ReflectionTestUtils.setField(dto, "autoJoinEnabled", false);
+
+        OfficialChatRoomService.PresetResult result = officialChatRoomService.createPresetRooms(dto, 1L);
+
+        assertThat(result.createdCount()).isEqualTo(1);
+        assertThat(result.skippedCount()).isEqualTo(0);
+        ArgumentCaptor<ChatRoom> roomCaptor = ArgumentCaptor.forClass(ChatRoom.class);
+        verify(chatRoomRepository).save(roomCaptor.capture());
+        assertThat(roomCaptor.getValue().getTitle()).isEqualTo("2026학번 경영학부 신입생방");
     }
 }

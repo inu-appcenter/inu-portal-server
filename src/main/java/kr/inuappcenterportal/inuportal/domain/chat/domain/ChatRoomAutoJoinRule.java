@@ -45,6 +45,9 @@ public class ChatRoomAutoJoinRule extends BaseTimeEntity {
     @Column(name = "target_value", length = 64)
     private String targetValue;
 
+    @Column(name = "target_admission_year", length = 10)
+    private String targetAdmissionYear;
+
     @Column(name = "auto_join_enabled", nullable = false)
     private boolean autoJoinEnabled;
 
@@ -61,6 +64,7 @@ public class ChatRoomAutoJoinRule extends BaseTimeEntity {
     public ChatRoomAutoJoinRule(ChatRoom chatRoom,
                                 AutoJoinTargetType targetType,
                                 String targetValue,
+                                String targetAdmissionYear,
                                 boolean autoJoinEnabled,
                                 boolean discoverable,
                                 LocalDateTime startsAt,
@@ -68,6 +72,9 @@ public class ChatRoomAutoJoinRule extends BaseTimeEntity {
         this.chatRoom = chatRoom;
         this.targetType = targetType;
         this.targetValue = (targetValue != null && !targetValue.isBlank()) ? targetValue.trim() : null;
+        this.targetAdmissionYear = (targetAdmissionYear != null && !targetAdmissionYear.isBlank())
+                ? targetAdmissionYear.trim()
+                : null;
         this.autoJoinEnabled = autoJoinEnabled;
         this.discoverable = discoverable;
         this.startsAt = startsAt;
@@ -97,21 +104,10 @@ public class ChatRoomAutoJoinRule extends BaseTimeEntity {
         if (member == null || member.isWithdrawn() || !member.isIntipMember()) {
             return false;
         }
-        return switch (this.targetType) {
+        boolean baseMatched = switch (this.targetType) {
             case ALL -> true;
             case FRESHMAN -> member.getMemberType() == MemberType.FRESHMAN;
-            case ADMISSION_YEAR -> {
-                if (this.targetValue == null) {
-                    yield false;
-                }
-                if (member.getMemberType() == MemberType.FRESHMAN) {
-                    yield member.getFreshmanExpiresAt() != null
-                            && this.targetValue.equals(String.valueOf(member.getFreshmanExpiresAt().getYear()));
-                }
-                yield member.getStudentId() != null
-                        && member.getStudentId().length() >= 4
-                        && member.getStudentId().startsWith(this.targetValue);
-            }
+            case ADMISSION_YEAR -> matchesAdmissionYear(member, this.targetValue);
             case SCHOOL_DEPARTMENT -> {
                 if (this.targetValue == null || member.getSchoolDepartment() == null) {
                     yield false;
@@ -133,5 +129,27 @@ public class ChatRoomAutoJoinRule extends BaseTimeEntity {
                         || this.targetValue.equals(college.getCollegeCode());
             }
         };
+        if (!baseMatched) {
+            return false;
+        }
+        if (this.targetAdmissionYear != null
+                && this.targetType != AutoJoinTargetType.ADMISSION_YEAR
+                && this.targetType != AutoJoinTargetType.FRESHMAN) {
+            return matchesAdmissionYear(member, this.targetAdmissionYear);
+        }
+        return true;
+    }
+
+    private boolean matchesAdmissionYear(Member member, String year) {
+        if (year == null || year.isBlank()) {
+            return false;
+        }
+        if (member.getMemberType() == MemberType.FRESHMAN) {
+            return member.getFreshmanExpiresAt() != null
+                    && year.equals(String.valueOf(member.getFreshmanExpiresAt().getYear()));
+        }
+        return member.getStudentId() != null
+                && member.getStudentId().length() >= 4
+                && member.getStudentId().startsWith(year);
     }
 }
