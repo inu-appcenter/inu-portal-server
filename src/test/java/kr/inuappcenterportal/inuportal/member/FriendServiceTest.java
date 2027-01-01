@@ -1,5 +1,11 @@
 package kr.inuappcenterportal.inuportal.member;
 
+import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoom;
+import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoomMember;
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatIdentityMode;
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatMemberStatus;
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomType;
+import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatRoomMemberRepository;
 import kr.inuappcenterportal.inuportal.domain.firebase.enums.FcmMessageType;
 import kr.inuappcenterportal.inuportal.domain.firebase.service.FcmAsyncService;
 import kr.inuappcenterportal.inuportal.domain.member.dto.FriendRequestDto;
@@ -38,6 +44,9 @@ class FriendServiceTest {
 
     @Mock
     private BlockRepository blockRepository;
+
+    @Mock
+    private ChatRoomMemberRepository chatRoomMemberRepository;
 
     @Mock
     private FcmAsyncService fcmAsyncService;
@@ -384,5 +393,125 @@ class FriendServiceTest {
         org.junit.jupiter.api.Assertions.assertNull(sentList.get(0).realName());
         org.junit.jupiter.api.Assertions.assertNull(sentList.get(0).studentId());
         org.junit.jupiter.api.Assertions.assertNull(sentList.get(0).department());
+    }
+
+    @Test
+    @DisplayName("비익명 채팅방에서는 chatRoomMemberId로 실명과 닉네임이 달라도 친구 요청을 보낼 수 있다")
+    void requestFriend_byChatRoomMemberId_succeedsInNonAnonymousRoom() {
+        Member requester = Member.builder().studentId("20260001").roles(List.of("ROLE_USER")).build();
+        requester.updateNicknameAndFire("신청자", 1L);
+        ReflectionTestUtils.setField(requester, "id", 1L);
+
+        Member target = Member.builder().studentId("20260002").roles(List.of("ROLE_USER")).build();
+        target.updateNicknameAndFire("별명유저", 2L);
+        target.updateRealName("김실명", kr.inuappcenterportal.inuportal.domain.member.enums.RealNameSource.PORTAL_SCRAPE);
+        ReflectionTestUtils.setField(target, "id", 2L);
+
+        ChatRoom room = ChatRoom.builder()
+                .title("실명 톡방")
+                .maxCapacity(100)
+                .identityMode(ChatIdentityMode.REAL_NAME)
+                .type(ChatRoomType.OPEN)
+                .creator(requester)
+                .build();
+        ReflectionTestUtils.setField(room, "id", 50L);
+
+        ChatRoomMember targetMembership = ChatRoomMember.builder().chatRoom(room).member(target).build();
+        ReflectionTestUtils.setField(targetMembership, "id", 501L);
+        ReflectionTestUtils.setField(targetMembership, "status", ChatMemberStatus.JOINED);
+
+        FriendRequestDto dto = new FriendRequestDto();
+        ReflectionTestUtils.setField(dto, "chatRoomMemberId", 501L);
+        ReflectionTestUtils.setField(dto, "nickname", "김실명");
+
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(requester));
+        when(chatRoomMemberRepository.findById(501L)).thenReturn(Optional.of(targetMembership));
+        when(chatRoomMemberRepository.existsByChatRoomIdAndMemberIdAndStatus(50L, 1L, ChatMemberStatus.JOINED))
+                .thenReturn(true);
+        when(friendRepository.existsByRequesterAndReceiver(requester, target)).thenReturn(false);
+        when(friendRepository.existsByRequesterAndReceiver(target, requester)).thenReturn(false);
+        when(blockRepository.existsByBlockerAndBlocked(requester, target)).thenReturn(false);
+        when(blockRepository.existsByBlockerAndBlocked(target, requester)).thenReturn(false);
+        when(friendRepository.save(any(Friend.class))).thenAnswer(inv -> {
+            Friend f = inv.getArgument(0);
+            ReflectionTestUtils.setField(f, "id", 300L);
+            return f;
+        });
+
+        friendService.requestFriend(1L, dto);
+        verify(friendRepository).save(any(Friend.class));
+        verify(memberRepository, never()).findByNicknameAndDeletedAtIsNull(any());
+    }
+
+    @Test
+    @DisplayName("익명 채팅방에서 chatRoomMemberId로 친구 요청 시 INVALID_INPUT 예외가 발생한다")
+    void requestFriend_byChatRoomMemberId_blocksAnonymousRoom() {
+        Member requester = Member.builder().studentId("20260001").roles(List.of("ROLE_USER")).build();
+        ReflectionTestUtils.setField(requester, "id", 1L);
+        Member target = Member.builder().studentId("20260002").roles(List.of("ROLE_USER")).build();
+        ReflectionTestUtils.setField(target, "id", 2L);
+
+        ChatRoom room = ChatRoom.builder()
+                .title("익명방")
+                .maxCapacity(100)
+                .identityMode(ChatIdentityMode.ANONYMOUS)
+                .isAnonymous(true)
+                .type(ChatRoomType.OPEN)
+                .creator(requester)
+                .build();
+        ReflectionTestUtils.setField(room, "id", 51L);
+
+        ChatRoomMember targetMembership = ChatRoomMember.builder().chatRoom(room).member(target).build();
+        ReflectionTestUtils.setField(targetMembership, "id", 502L);
+        ReflectionTestUtils.setField(targetMembership, "status", ChatMemberStatus.JOINED);
+
+        FriendRequestDto dto = new FriendRequestDto();
+        ReflectionTestUtils.setField(dto, "chatRoomMemberId", 502L);
+
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(requester));
+        when(chatRoomMemberRepository.findById(502L)).thenReturn(Optional.of(targetMembership));
+        when(chatRoomMemberRepository.existsByChatRoomIdAndMemberIdAndStatus(51L, 1L, ChatMemberStatus.JOINED))
+                .thenReturn(true);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> friendService.requestFriend(1L, dto))
+                .isInstanceOf(kr.inuappcenterportal.inuportal.global.exception.ex.MyException.class)
+                .extracting("errorCode")
+                .isEqualTo(kr.inuappcenterportal.inuportal.global.exception.ex.MyErrorCode.INVALID_INPUT);
+    }
+
+    @Test
+    @DisplayName("공식 채팅방 운영자(ROLE_ADMIN)에게 chatRoomMemberId로 친구 요청 시 INVALID_OFFICIAL_CHAT_TARGET 예외가 발생한다")
+    void requestFriend_byChatRoomMemberId_blocksOfficialAdminTarget() {
+        Member requester = Member.builder().studentId("20260001").roles(List.of("ROLE_USER")).build();
+        ReflectionTestUtils.setField(requester, "id", 1L);
+        Member admin = Member.builder().studentId("20200018").roles(List.of("ROLE_ADMIN")).build();
+        ReflectionTestUtils.setField(admin, "id", 3L);
+
+        ChatRoom room = ChatRoom.builder()
+                .title("공식 톡방")
+                .maxCapacity(500)
+                .identityMode(ChatIdentityMode.NICKNAME)
+                .type(ChatRoomType.OPEN)
+                .creator(admin)
+                .isOfficial(true)
+                .build();
+        ReflectionTestUtils.setField(room, "id", 52L);
+
+        ChatRoomMember adminMembership = ChatRoomMember.builder().chatRoom(room).member(admin).build();
+        ReflectionTestUtils.setField(adminMembership, "id", 503L);
+        ReflectionTestUtils.setField(adminMembership, "status", ChatMemberStatus.JOINED);
+
+        FriendRequestDto dto = new FriendRequestDto();
+        ReflectionTestUtils.setField(dto, "chatRoomMemberId", 503L);
+
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(requester));
+        when(chatRoomMemberRepository.findById(503L)).thenReturn(Optional.of(adminMembership));
+        when(chatRoomMemberRepository.existsByChatRoomIdAndMemberIdAndStatus(52L, 1L, ChatMemberStatus.JOINED))
+                .thenReturn(true);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> friendService.requestFriend(1L, dto))
+                .isInstanceOf(kr.inuappcenterportal.inuportal.global.exception.ex.MyException.class)
+                .extracting("errorCode")
+                .isEqualTo(kr.inuappcenterportal.inuportal.global.exception.ex.MyErrorCode.INVALID_OFFICIAL_CHAT_TARGET);
     }
 }

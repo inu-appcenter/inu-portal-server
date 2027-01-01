@@ -952,6 +952,9 @@ public class ChatRoomService {
                 .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
 
         ChatIdentityMode identityMode = requestDto.resolveIdentityMode();
+        if (requestDto.getType() == ChatRoomType.OPEN && identityMode == ChatIdentityMode.REAL_NAME) {
+            throw new MyException(MyErrorCode.INVALID_INPUT);
+        }
 
         ChatRoom chatRoom = ChatRoom.builder()
                 .title(requestDto.getTitle())
