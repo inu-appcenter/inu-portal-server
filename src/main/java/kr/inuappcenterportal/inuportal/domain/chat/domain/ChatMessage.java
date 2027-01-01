@@ -51,8 +51,17 @@ public class ChatMessage extends BaseTimeEntity implements Persistable<Long> {
     @Column(name = "extraData", length = 2000)
     private String extraData;
 
+    @Column(name = "reply_to_message_id")
+    private Long replyToMessageId;
+
+    @Column(name = "reply_to_sender_nickname", length = 50)
+    private String replyToSenderNickname;
+
+    @Column(name = "reply_to_content", length = 200)
+    private String replyToContent;
+
     @Builder
-    public ChatMessage(Long id, ChatRoom chatRoom, Member sender, String content, String senderNickname, int imageCount, MessageType messageType, String extraData, LocalDateTime createDate, LocalDateTime modifiedDate) {
+    public ChatMessage(Long id, ChatRoom chatRoom, Member sender, String content, String senderNickname, int imageCount, MessageType messageType, String extraData, Long replyToMessageId, String replyToSenderNickname, String replyToContent, LocalDateTime createDate, LocalDateTime modifiedDate) {
         this.id = id;
         this.chatRoom = chatRoom;
         this.sender = sender;
@@ -61,6 +70,9 @@ public class ChatMessage extends BaseTimeEntity implements Persistable<Long> {
         this.imageCount = imageCount;
         this.messageType = messageType != null ? messageType : MessageType.TEXT;
         this.extraData = extraData;
+        this.replyToMessageId = replyToMessageId;
+        this.replyToSenderNickname = replyToSenderNickname;
+        this.replyToContent = replyToContent;
         this.createDate = createDate;
         this.modifiedDate = modifiedDate;
     }

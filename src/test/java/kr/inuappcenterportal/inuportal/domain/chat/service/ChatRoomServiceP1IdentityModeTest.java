@@ -180,7 +180,7 @@ class ChatRoomServiceP1IdentityModeTest {
         chatRoomService.sendMessage(messageRequest(10L, "반가워"), 2L);
 
         ArgumentCaptor<ChatMessage> captor = ArgumentCaptor.forClass(ChatMessage.class);
-        verify(chatMessageRepository, org.mockito.Mockito.times(2)).save(captor.capture());
+        verify(chatMessageRepository, org.mockito.Mockito.times(2)).saveAndFlush(captor.capture());
         assertThat(captor.getAllValues().get(0).getSenderNickname()).isEqualTo("박영희");
         assertThat(captor.getAllValues().get(1).getSenderNickname()).isEqualTo("별명B");
     }

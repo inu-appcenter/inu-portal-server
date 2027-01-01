@@ -21,6 +21,7 @@ public interface ChatRoomMemberRepository extends JpaRepository<ChatRoomMember, 
     List<ChatRoomMember> findAllByMemberAndStatus(Member member, ChatMemberStatus status);
     List<ChatRoomMember> findAllByChatRoom(ChatRoom chatRoom);
     List<ChatRoomMember> findAllByChatRoomAndStatus(ChatRoom chatRoom, ChatMemberStatus status);
+    List<ChatRoomMember> findAllByChatRoomAndMemberIdIn(ChatRoom chatRoom, Collection<Long> memberIds);
     Optional<ChatRoomMember> findFirstByChatRoomAndStatusOrderByIdAsc(ChatRoom chatRoom, ChatMemberStatus status);
     int countByChatRoomAndStatus(ChatRoom chatRoom, ChatMemberStatus status);
 
@@ -59,7 +60,7 @@ public interface ChatRoomMemberRepository extends JpaRepository<ChatRoomMember, 
             """)
     java.util.Set<Long> findMemberIdsByChatRoomId(@Param("roomId") Long roomId);
 
-    @Modifying(clearAutomatically = true)
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("UPDATE ChatRoomMember m SET m.lastReadMessageId = :messageId " +
            "WHERE m.chatRoom = :chatRoom AND m.member.id IN :memberIds AND m.status = 'JOINED'")
     void updateLastReadMessageIdByRoomAndMemberIds(@Param("chatRoom") ChatRoom chatRoom, 

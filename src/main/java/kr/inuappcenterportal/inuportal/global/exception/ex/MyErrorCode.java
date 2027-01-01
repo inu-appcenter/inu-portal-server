@@ -148,6 +148,7 @@ public enum MyErrorCode {
     NOT_CHATROOM_MEMBER(HttpStatus.FORBIDDEN, "채팅방 참여자가 아닙니다."),
     CHATROOM_CLOSED(HttpStatus.FORBIDDEN, "폐쇄된 채팅방입니다."),
     CHATROOM_JOIN_CLOSED(HttpStatus.FORBIDDEN, "모집이 마감된 채팅방입니다."),
+    KICKED_CHATROOM_MEMBER(HttpStatus.FORBIDDEN, "강퇴된 채팅방에는 다시 입장할 수 없습니다."),
     NOT_CHATROOM_OWNER(HttpStatus.FORBIDDEN, "채팅방 방장이 아닙니다."),
     NOT_FRIEND(HttpStatus.FORBIDDEN, "친구 관계가 아닙니다."),
     NOT_FOUND_FRIEND_REQUEST(HttpStatus.NOT_FOUND, "존재하지 않는 친구 요청입니다."),

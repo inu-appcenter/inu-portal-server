@@ -23,4 +23,6 @@ public class ChatMessageRequestDto {
     private MessageType messageType;
 
     private String extraData;
+
+    private Long replyToMessageId;
 }

@@ -271,7 +271,7 @@ class ChatRoomServiceP0SecurityTest {
         chatRoomService.sendMessage(messageRequest(10L, "안녕", MessageType.TIMETABLE_SHARE, tooLongExtra), 1L);
 
         ArgumentCaptor<ChatMessage> captor = ArgumentCaptor.forClass(ChatMessage.class);
-        verify(chatMessageRepository, times(1)).save(captor.capture());
+        verify(chatMessageRepository, times(1)).saveAndFlush(captor.capture());
         ChatMessage saved = captor.getValue();
         assertThat(saved.getMessageType()).isEqualTo(MessageType.TEXT);
         assertThat(saved.getExtraData()).isNull();
