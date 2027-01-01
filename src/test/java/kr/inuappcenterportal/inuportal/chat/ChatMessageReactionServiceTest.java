@@ -4,13 +4,17 @@ import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatMessage;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatMessageReaction;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoom;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoomMember;
+import kr.inuappcenterportal.inuportal.domain.chat.dto.ChatMessageReactionDetailDto;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.ChatReactionSummaryDto;
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatIdentityMode;
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatMemberStatus;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomType;
 import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatMessageReactionRepository;
 import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatMessageRepository;
 import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatRoomMemberRepository;
 import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatRoomRepository;
 import kr.inuappcenterportal.inuportal.domain.chat.service.ChatMessageReactionService;
+import kr.inuappcenterportal.inuportal.domain.chat.service.ChatRedisService;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
 import kr.inuappcenterportal.inuportal.domain.member.repository.MemberRepository;
 import kr.inuappcenterportal.inuportal.global.exception.ex.MyErrorCode;
@@ -40,6 +44,7 @@ class ChatMessageReactionServiceTest {
     @Mock private ChatMessageRepository chatMessageRepository;
     @Mock private ChatMessageReactionRepository reactionRepository;
     @Mock private MemberRepository memberRepository;
+    @Mock private ChatRedisService chatRedisService;
     @Mock private SimpMessageSendingOperations messagingTemplate;
 
     private ChatMessageReactionService reactionService;
@@ -52,6 +57,7 @@ class ChatMessageReactionServiceTest {
                 chatMessageRepository,
                 reactionRepository,
                 memberRepository,
+                chatRedisService,
                 messagingTemplate
         );
     }
@@ -101,5 +107,124 @@ class ChatMessageReactionServiceTest {
                 .isInstanceOf(MyException.class)
                 .extracting("errorCode")
                 .isEqualTo(MyErrorCode.INVALID_INPUT);
+    }
+
+    @Test
+    @DisplayName("익명방 리액션 상세 조회는 익명 닉네임을 반환하고 fireId를 숨긴다")
+    void getReactionDetails_anonymousRoomMasksFireIdAndOrdersByAllowedEmojis() {
+        Member viewer = Member.builder().studentId("20260001").roles(List.of("ROLE_USER")).build();
+        Member other = Member.builder().studentId("20260002").roles(List.of("ROLE_USER")).build();
+        ReflectionTestUtils.setField(viewer, "id", 1L);
+        ReflectionTestUtils.setField(viewer, "nickname", "뷰어");
+        ReflectionTestUtils.setField(viewer, "fireId", 7L);
+        ReflectionTestUtils.setField(other, "id", 2L);
+        ReflectionTestUtils.setField(other, "nickname", "다른유저");
+        ReflectionTestUtils.setField(other, "fireId", 9L);
+
+        ChatRoom room = ChatRoom.builder()
+                .title("익명방")
+                .maxCapacity(500)
+                .type(ChatRoomType.OPEN)
+                .identityMode(ChatIdentityMode.ANONYMOUS)
+                .isAnonymous(true)
+                .creator(viewer)
+                .build();
+        ReflectionTestUtils.setField(room, "id", 10L);
+
+        ChatRoomMember viewerMembership = ChatRoomMember.builder().chatRoom(room).member(viewer).build();
+        ReflectionTestUtils.setField(viewerMembership, "id", 101L);
+        viewerMembership.assignAnonymousNickname("익명1");
+
+        ChatRoomMember otherMembership = ChatRoomMember.builder().chatRoom(room).member(other).build();
+        ReflectionTestUtils.setField(otherMembership, "id", 102L);
+        otherMembership.assignAnonymousNickname("익명2");
+
+        ChatMessage msg = ChatMessage.builder().id(500L).chatRoom(room).sender(viewer).senderNickname("익명1").content("안녕").imageCount(0).build();
+        ChatMessageReaction rThumbs = ChatMessageReaction.builder().chatMessageId(500L).memberId(2L).emoji("👍").build();
+        ChatMessageReaction rHeart = ChatMessageReaction.builder().chatMessageId(500L).memberId(1L).emoji("❤️").build();
+
+        when(chatRoomRepository.findById(10L)).thenReturn(Optional.of(room));
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(viewer));
+        when(chatRoomMemberRepository.findByChatRoomAndMember(room, viewer)).thenReturn(Optional.of(viewerMembership));
+        when(chatMessageRepository.findById(500L)).thenReturn(Optional.of(msg));
+        when(reactionRepository.findAllByChatMessageId(500L)).thenReturn(List.of(rThumbs, rHeart));
+        when(memberRepository.findAllById(any())).thenReturn(List.of(viewer, other));
+        when(chatRoomMemberRepository.findAllByChatRoomAndMemberIdIn(eq(room), any())).thenReturn(List.of(viewerMembership, otherMembership));
+
+        List<ChatMessageReactionDetailDto> details = reactionService.getReactionDetails(10L, 500L, 1L);
+
+        assertThat(details).hasSize(2);
+        assertThat(details.get(0).getEmoji()).isEqualTo("❤️");
+        assertThat(details.get(0).getDisplayName()).isEqualTo("익명1");
+        assertThat(details.get(0).getFireId()).isNull();
+        assertThat(details.get(0).isMe()).isTrue();
+        assertThat(details.get(0).getChatRoomMemberId()).isEqualTo(101L);
+
+        assertThat(details.get(1).getEmoji()).isEqualTo("👍");
+        assertThat(details.get(1).getDisplayName()).isEqualTo("익명2");
+        assertThat(details.get(1).getFireId()).isNull();
+        assertThat(details.get(1).isMe()).isFalse();
+        assertThat(details.get(1).getChatRoomMemberId()).isEqualTo(102L);
+    }
+
+    @Test
+    @DisplayName("실명방 리액션 상세 조회는 displayName과 fireId를 반환한다")
+    void getReactionDetails_realNameRoomReturnsDisplayNameAndFireId() {
+        Member viewer = Member.builder().studentId("20260001").roles(List.of("ROLE_USER")).build();
+        ReflectionTestUtils.setField(viewer, "id", 1L);
+        ReflectionTestUtils.setField(viewer, "nickname", "닉네임");
+        ReflectionTestUtils.setField(viewer, "realName", "홍길동");
+        ReflectionTestUtils.setField(viewer, "fireId", 5L);
+
+        ChatRoom room = ChatRoom.builder()
+                .title("실명방")
+                .maxCapacity(500)
+                .type(ChatRoomType.OPEN)
+                .identityMode(ChatIdentityMode.REAL_NAME)
+                .isAnonymous(false)
+                .creator(viewer)
+                .build();
+        ReflectionTestUtils.setField(room, "id", 11L);
+
+        ChatRoomMember viewerMembership = ChatRoomMember.builder().chatRoom(room).member(viewer).build();
+        ReflectionTestUtils.setField(viewerMembership, "id", 201L);
+
+        ChatMessage msg = ChatMessage.builder().id(501L).chatRoom(room).sender(viewer).senderNickname("홍길동").content("반가워요").imageCount(0).build();
+        ChatMessageReaction rHeart = ChatMessageReaction.builder().chatMessageId(501L).memberId(1L).emoji("❤️").build();
+
+        when(chatRoomRepository.findById(11L)).thenReturn(Optional.of(room));
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(viewer));
+        when(chatRoomMemberRepository.findByChatRoomAndMember(room, viewer)).thenReturn(Optional.of(viewerMembership));
+        when(chatMessageRepository.findById(501L)).thenReturn(Optional.of(msg));
+        when(reactionRepository.findAllByChatMessageId(501L)).thenReturn(List.of(rHeart));
+        when(memberRepository.findAllById(any())).thenReturn(List.of(viewer));
+        when(chatRoomMemberRepository.findAllByChatRoomAndMemberIdIn(eq(room), any())).thenReturn(List.of(viewerMembership));
+
+        List<ChatMessageReactionDetailDto> details = reactionService.getReactionDetails(11L, 501L, 1L);
+
+        assertThat(details).hasSize(1);
+        assertThat(details.get(0).getDisplayName()).isEqualTo(viewer.getDisplayName());
+        assertThat(details.get(0).getFireId()).isEqualTo(5L);
+        assertThat(details.get(0).isMe()).isTrue();
+    }
+
+    @Test
+    @DisplayName("참여 중이 아닌 사용자가 리액션 상세를 조회하면 NOT_CHATROOM_MEMBER 예외를 던진다")
+    void getReactionDetails_rejectsNonJoinedMember() {
+        Member user = Member.builder().studentId("20260001").roles(List.of("ROLE_USER")).build();
+        ReflectionTestUtils.setField(user, "id", 1L);
+        ChatRoom room = ChatRoom.builder().title("방").maxCapacity(500).type(ChatRoomType.OPEN).creator(user).build();
+        ReflectionTestUtils.setField(room, "id", 10L);
+        ChatRoomMember leftMembership = ChatRoomMember.builder().chatRoom(room).member(user).build();
+        ReflectionTestUtils.setField(leftMembership, "status", ChatMemberStatus.LEFT);
+
+        when(chatRoomRepository.findById(10L)).thenReturn(Optional.of(room));
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(chatRoomMemberRepository.findByChatRoomAndMember(room, user)).thenReturn(Optional.of(leftMembership));
+
+        assertThatThrownBy(() -> reactionService.getReactionDetails(10L, 500L, 1L))
+                .isInstanceOf(MyException.class)
+                .extracting("errorCode")
+                .isEqualTo(MyErrorCode.NOT_CHATROOM_MEMBER);
     }
 }

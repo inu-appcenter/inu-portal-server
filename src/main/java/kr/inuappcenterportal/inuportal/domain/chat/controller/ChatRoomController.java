@@ -328,4 +328,17 @@ public class ChatRoomController {
                 roomId, messageId, requestDto.getEmoji(), memberId);
         return ResponseEntity.ok(ResponseDto.of(summary));
     }
+
+    @Operation(summary = "채팅 메시지 리액션 참여자 상세 조회", description = "채팅방의 정체성 모드(익명/닉네임/실명)에 맞춰 누가 어떤 이모지 공감을 남겼는지 조회합니다.")
+    @SecurityRequirement(name = "Auth")
+    @GetMapping("/{roomId}/messages/{messageId}/reactions")
+    public ResponseEntity<ResponseDto<List<ChatMessageReactionDetailDto>>> getReactionDetails(
+            @PathVariable Long roomId,
+            @PathVariable Long messageId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        Long memberId = Long.parseLong(userDetails.getUsername());
+        List<ChatMessageReactionDetailDto> details = chatMessageReactionService.getReactionDetails(
+                roomId, messageId, memberId);
+        return ResponseEntity.ok(ResponseDto.of(details));
+    }
 }

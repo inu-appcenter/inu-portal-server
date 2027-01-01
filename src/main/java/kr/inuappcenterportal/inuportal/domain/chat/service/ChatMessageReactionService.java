@@ -4,7 +4,9 @@ import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatMessage;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatMessageReaction;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoom;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoomMember;
+import kr.inuappcenterportal.inuportal.domain.chat.dto.ChatMessageReactionDetailDto;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.ChatReactionSummaryDto;
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatIdentityMode;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatMemberStatus;
 import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatMessageReactionRepository;
 import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatMessageRepository;
@@ -20,6 +22,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -33,6 +37,7 @@ public class ChatMessageReactionService {
     private final ChatMessageRepository chatMessageRepository;
     private final ChatMessageReactionRepository reactionRepository;
     private final MemberRepository memberRepository;
+    private final ChatRedisService chatRedisService;
     private final SimpMessageSendingOperations messagingTemplate;
 
     @Transactional
@@ -76,6 +81,97 @@ public class ChatMessageReactionService {
         List<ChatReactionSummaryDto> summary = summarize(updatedRows, memberId);
         messagingTemplate.convertAndSend("/sub/room/" + roomId + "/read", "updated");
         return summary;
+    }
+
+    @Transactional(readOnly = true)
+    public List<ChatMessageReactionDetailDto> getReactionDetails(Long roomId, Long messageId, Long viewerMemberId) {
+        ChatRoom chatRoom = chatRoomRepository.findById(roomId)
+                .orElseThrow(() -> new MyException(MyErrorCode.NOT_FOUND_CHATROOM));
+        Member viewer = memberRepository.findById(viewerMemberId)
+                .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
+
+        ChatRoomMember viewerMembership = chatRoomMemberRepository.findByChatRoomAndMember(chatRoom, viewer)
+                .orElseThrow(() -> new MyException(MyErrorCode.NOT_CHATROOM_MEMBER));
+        if (viewerMembership.getStatus() != ChatMemberStatus.JOINED) {
+            throw new MyException(MyErrorCode.NOT_CHATROOM_MEMBER);
+        }
+
+        ChatMessage message = chatMessageRepository.findById(messageId)
+                .orElseThrow(() -> new MyException(MyErrorCode.INVALID_INPUT));
+        if (!message.getChatRoom().getId().equals(roomId)) {
+            throw new MyException(MyErrorCode.INVALID_INPUT);
+        }
+
+        List<ChatMessageReaction> rows = reactionRepository.findAllByChatMessageId(messageId);
+        if (rows.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        List<ChatMessageReaction> sortedRows = new ArrayList<>(rows);
+        sortedRows.sort(Comparator
+                .comparingInt((ChatMessageReaction r) -> {
+                    int idx = ALLOWED_EMOJIS.indexOf(r.getEmoji());
+                    return idx >= 0 ? idx : Integer.MAX_VALUE;
+                })
+                .thenComparing(ChatMessageReaction::getCreateDate, Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparing(ChatMessageReaction::getId, Comparator.nullsLast(Comparator.naturalOrder())));
+
+        Set<Long> memberIds = sortedRows.stream()
+                .map(ChatMessageReaction::getMemberId)
+                .collect(Collectors.toSet());
+
+        Map<Long, Member> memberMap = memberRepository.findAllById(memberIds).stream()
+                .collect(Collectors.toMap(Member::getId, Function.identity()));
+        Map<Long, ChatRoomMember> membershipMap = chatRoomMemberRepository
+                .findAllByChatRoomAndMemberIdIn(chatRoom, memberIds).stream()
+                .collect(Collectors.toMap(cm -> cm.getMember().getId(), Function.identity(), (a, b) -> a));
+
+        ChatIdentityMode identityMode = chatRoom.getResolvedIdentityMode();
+        boolean isAnonymous = identityMode == ChatIdentityMode.ANONYMOUS;
+
+        List<ChatMessageReactionDetailDto> details = new ArrayList<>(sortedRows.size());
+        for (ChatMessageReaction row : sortedRows) {
+            Long targetMemberId = row.getMemberId();
+            Member member = memberMap.get(targetMemberId);
+            ChatRoomMember membership = membershipMap.get(targetMemberId);
+
+            String displayName;
+            Long fireId;
+            if (member == null) {
+                displayName = "(알 수 없음)";
+                fireId = null;
+            } else {
+                displayName = resolveDisplayName(chatRoom, identityMode, member, membership);
+                fireId = isAnonymous ? null : member.getFireId();
+            }
+
+            details.add(ChatMessageReactionDetailDto.builder()
+                    .emoji(row.getEmoji())
+                    .chatRoomMemberId(membership != null ? membership.getId() : null)
+                    .displayName(displayName)
+                    .fireId(fireId)
+                    .isMe(viewerMemberId.equals(targetMemberId))
+                    .reactedAt(row.getCreateDate())
+                    .build());
+        }
+        return details;
+    }
+
+    private String resolveDisplayName(ChatRoom chatRoom, ChatIdentityMode mode, Member member, ChatRoomMember membership) {
+        if (chatRoom.isOfficial() && member.getRoles() != null && member.getRoles().contains("ROLE_ADMIN")) {
+            return chatRedisService.getOrAssignAdminNickname(chatRoom.getId(), member.getId());
+        }
+        return switch (mode) {
+            case ANONYMOUS -> {
+                if (membership != null && membership.getAnonymousNickname() != null
+                        && !membership.getAnonymousNickname().isBlank()) {
+                    yield membership.getAnonymousNickname();
+                }
+                yield chatRedisService.getOrAssignAnonymousNickname(chatRoom.getId(), member.getId());
+            }
+            case REAL_NAME -> member.getDisplayName();
+            case NICKNAME -> member.getNickname();
+        };
     }
 
     @Transactional(readOnly = true)
