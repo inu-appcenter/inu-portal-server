@@ -16,6 +16,7 @@ import kr.inuappcenterportal.inuportal.domain.scrap.repository.ScrapRepository;
 import kr.inuappcenterportal.inuportal.domain.mockRegistration.repository.MockEnrollmentRepository;
 import kr.inuappcenterportal.inuportal.domain.mockRegistration.repository.MockWatchlistRepository;
 
+import kr.inuappcenterportal.inuportal.domain.chat.service.FreshmanChatDataTransferService;
 import kr.inuappcenterportal.inuportal.domain.member.event.MemberAffiliationChangedEvent;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -84,6 +85,9 @@ public class MemberService {
 
     @Autowired(required = false)
     private ApplicationEventPublisher eventPublisher;
+
+    @Autowired(required = false)
+    private FreshmanChatDataTransferService freshmanChatDataTransferService;
 
     private void publishAffiliationChanged(Long memberId, boolean leaveMismatchedDepartmentRooms) {
         if (eventPublisher != null && memberId != null) {
@@ -320,6 +324,9 @@ public class MemberService {
         Member savedMember = memberRepository.save(member);
         if (signupSource != SignupSource.SUGANG && dailyBriefService != null) {
             dailyBriefService.createDefaultSetting(savedMember);
+        }
+        if (signupSource != SignupSource.SUGANG && savedMember != null) {
+            publishAffiliationChanged(savedMember.getId(), false);
         }
         return savedMember;
     }
@@ -564,10 +571,14 @@ public class MemberService {
                 dailyBriefSettingRepository.deleteByMember(currentMember);
                 dailyBriefSettingRepository.flush();
             }
+            if (freshmanChatDataTransferService != null) {
+                freshmanChatDataTransferService.transferAndCleanupMemberData(currentMember, freshman);
+            }
             memberRepository.delete(currentMember);
             memberRepository.flush();
 
             freshman.upgradeToStudent(officialStudentId, dto.getKoreanName().trim(), resolvedDept);
+            publishAffiliationChanged(freshman.getId(), false);
             TokenDto upgradedToken = login(freshman);
             return MergeFreshmanResponseDto.merged(freshman.getExamNo(), upgradedToken);
         }
@@ -588,12 +599,16 @@ public class MemberService {
             dailyBriefSettingRepository.deleteByMember(freshman);
             dailyBriefSettingRepository.flush();
         }
+        if (freshmanChatDataTransferService != null) {
+            freshmanChatDataTransferService.transferAndCleanupMemberData(freshman, currentMember);
+        }
         String transferredExamNo = freshman.getExamNo();
         memberRepository.delete(freshman);
         memberRepository.flush();
         if (currentMember.getExamNo() == null && transferredExamNo != null) {
             currentMember.setExamNo(transferredExamNo);
         }
+        publishAffiliationChanged(currentMember.getId(), false);
         return MergeFreshmanResponseDto.merged(transferredExamNo, login(currentMember));
     }
 
@@ -655,6 +670,9 @@ public class MemberService {
                     dailyBriefSettingRepository.deleteByMember(freshman);
                     dailyBriefSettingRepository.flush();
                 }
+                if (freshmanChatDataTransferService != null) {
+                    freshmanChatDataTransferService.transferAndCleanupMemberData(freshman, existingStudent);
+                }
                 String transferredExamNo = freshman.getExamNo();
                 memberRepository.delete(freshman);
                 memberRepository.flush();
@@ -662,6 +680,7 @@ public class MemberService {
                     existingStudent.setExamNo(transferredExamNo);
                 }
                 synchronizeRoles(existingStudent, roles);
+                publishAffiliationChanged(existingStudent.getId(), false);
                 return login(existingStudent);
             }
 
@@ -670,12 +689,16 @@ public class MemberService {
                 dailyBriefSettingRepository.deleteByMember(existingStudent);
                 dailyBriefSettingRepository.flush();
             }
+            if (freshmanChatDataTransferService != null) {
+                freshmanChatDataTransferService.transferAndCleanupMemberData(existingStudent, freshman);
+            }
             memberRepository.delete(existingStudent);
             memberRepository.flush();
         }
 
         freshman.upgradeToStudent(studentId, freshman.getRealName(), freshman.getSchoolDepartment());
         synchronizeRoles(freshman, roles);
+        publishAffiliationChanged(freshman.getId(), false);
         return login(freshman);
     }
 

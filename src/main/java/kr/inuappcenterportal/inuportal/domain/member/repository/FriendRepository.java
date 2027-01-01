@@ -38,6 +38,13 @@ public interface FriendRepository extends JpaRepository<Friend, Long> {
 
     List<Friend> findAllByReceiverAndStatus(Member receiver, FriendStatus status);
 
+    @Query("select f from Friend f where f.requester = :member or f.receiver = :member")
+    List<Friend> findAllByMember(@Param("member") Member member);
+
+    @Modifying(flushAutomatically = true)
+    @Query("delete from Friend f where f.requester.id = :sourceId or f.receiver.id = :sourceId")
+    int deleteAllByMemberId(@Param("sourceId") Long sourceId);
+
     boolean existsByRequesterAndReceiverAndStatus(Member requester, Member receiver, FriendStatus status);
 
     boolean existsByRequesterAndReceiver(Member requester, Member receiver);
