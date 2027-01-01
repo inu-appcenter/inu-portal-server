@@ -30,4 +30,6 @@ public class MemberProfileResponseDto {
     private String friendAlias;
     @Schema(description = "친구 데이터 ID (친구 삭제 시 필요)")
     private Long friendId;
+    @Schema(description = "공식 채팅방 운영자 여부")
+    private boolean isAdmin;
 }

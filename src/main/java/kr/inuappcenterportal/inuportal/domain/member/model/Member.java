@@ -353,6 +353,16 @@ public class Member implements UserDetails {
         return this.studentId.substring(0, 4) + "*".repeat(this.studentId.length() - 6) + this.studentId.substring(this.studentId.length() - 2);
     }
 
+    public String resolveChatStudentId() {
+        if (this.memberType == MemberType.FRESHMAN) {
+            return this.freshmanExpiresAt != null ? String.valueOf(this.freshmanExpiresAt.getYear()) : null;
+        }
+        if (this.studentId != null && this.studentId.matches("^(19|20)\\d{2}.*")) {
+            return getMaskedStudentId();
+        }
+        return null;
+    }
+
     @PrePersist
     private void initializeTimestamps() {
         LocalDateTime now = LocalDateTime.now();
