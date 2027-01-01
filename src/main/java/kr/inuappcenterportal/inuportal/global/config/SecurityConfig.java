@@ -58,7 +58,7 @@ public class SecurityConfig {
                         .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ASYNC, jakarta.servlet.DispatcherType.ERROR).permitAll()
                         // 최우선 허용 설정
                         .requestMatchers("/api/campus-map/admin/**").hasRole("ADMIN")
-                        .requestMatchers(HttpMethod.GET, "/api/chat-rooms/*/messages/public").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/chat-rooms/open", "/api/chat-rooms/*/messages/public").permitAll()
                         // 친구추가 링크는 비로그인 상태에서도 "누구의 링크인지" 미리보기가 가능해야 한다.
                         .requestMatchers(HttpMethod.GET, "/api/friends/invite/*").permitAll()
                         // 시간 맞추기 참여 링크도 비로그인 상태에서 미리보기가 가능해야 한다.

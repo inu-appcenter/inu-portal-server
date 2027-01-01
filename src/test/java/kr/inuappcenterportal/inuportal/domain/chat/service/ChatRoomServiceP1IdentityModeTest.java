@@ -282,4 +282,35 @@ class ChatRoomServiceP1IdentityModeTest {
         assertThat(response.isAnonymous()).isFalse();
         assertThat(response.getType()).isEqualTo(ChatRoomType.PERSONAL);
     }
+
+    @Test
+    @DisplayName("비로그인 오픈채팅 목록 조회 시 REAL_NAME 방의 방장 실명은 마스킹되고 로그인 시에는 그대로 반환된다")
+    void getOpenChatRooms_masksRealNameOwnerWhenUnauthenticated() {
+        Member owner = member(1L, "202400001", "닉A", "김민수");
+        ChatRoom realNameRoom = ChatRoom.builder()
+                .title("실명 오픈방")
+                .maxCapacity(50)
+                .type(ChatRoomType.OPEN)
+                .identityMode(ChatIdentityMode.REAL_NAME)
+                .creator(owner)
+                .build();
+        ReflectionTestUtils.setField(realNameRoom, "id", 10L);
+
+        org.springframework.data.domain.Page<ChatRoom> page =
+                new org.springframework.data.domain.PageImpl<>(List.of(realNameRoom));
+        when(chatRoomRepository.findOpenChatRooms(any(), any())).thenReturn(page);
+        when(chatRoomMemberRepository.countParticipantsByRoomIds(List.of(10L), ChatMemberStatus.JOINED))
+                .thenReturn(List.<Object[]>of(new Object[]{10L, 3L}));
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(owner));
+        when(chatRoomMemberRepository.findAllByMemberAndStatus(owner, ChatMemberStatus.JOINED))
+                .thenReturn(List.of());
+        when(chatRoomMemberRepository.findByChatRoomAndMember(realNameRoom, owner))
+                .thenReturn(Optional.empty());
+
+        var unauthResult = chatRoomService.getOpenChatRooms(null, null, org.springframework.data.domain.PageRequest.of(0, 5));
+        assertThat(unauthResult.getContent().get(0).getOwnerNickname()).isEqualTo("인천대 학생");
+
+        var authResult = chatRoomService.getOpenChatRooms(1L, null, org.springframework.data.domain.PageRequest.of(0, 5));
+        assertThat(authResult.getContent().get(0).getOwnerNickname()).isEqualTo("김민수");
+    }
 }

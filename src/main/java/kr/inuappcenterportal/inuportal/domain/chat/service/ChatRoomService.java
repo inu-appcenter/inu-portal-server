@@ -1333,7 +1333,9 @@ public class ChatRoomService {
 
         return chatRooms.map(room -> {
             int participantCount = participantCountMap.getOrDefault(room.getId(), 0);
-            String ownerNickname = getDisplayNickname(room, room.getCreator());
+            String ownerNickname = (memberId == null && room.getResolvedIdentityMode() == ChatIdentityMode.REAL_NAME)
+                    ? "인천대 학생"
+                    : getDisplayNickname(room, room.getCreator());
             boolean isJoined = finalJoinedRoomIds.contains(room.getId());
             return OpenChatRoomResponseDto.of(room, participantCount, ownerNickname, isJoined);
         });
