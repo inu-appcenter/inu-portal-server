@@ -16,5 +16,7 @@ public class ChatRoomUpdateRequestDto {
     private String thumbnailUrl;
 
     @Min(value = 2, message = "최대 참여 인원은 최소 2명 이상이어야 합니다.")
-    private int maxCapacity;
+    private Integer maxCapacity;
+
+    private Boolean joinClosed;
 }

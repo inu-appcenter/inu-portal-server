@@ -20,6 +20,7 @@ public interface ChatRoomRepository extends JpaRepository<ChatRoom, Long> {
     @Query("SELECT r FROM ChatRoom r " +
            "WHERE r.type = kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomType.OPEN " +
            "AND r.status = kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomStatus.ACTIVE " +
+           "AND r.joinClosed = false " +
            "AND (:search IS NULL OR r.title LIKE %:search%) " +
            "AND NOT EXISTS (" +
            "  SELECT 1 FROM ChatRoomAutoJoinRule rule " +

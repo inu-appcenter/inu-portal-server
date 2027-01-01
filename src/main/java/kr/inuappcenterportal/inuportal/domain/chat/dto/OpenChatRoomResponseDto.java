@@ -36,6 +36,8 @@ public class OpenChatRoomResponseDto {
     private LocalDateTime createDate;
     @Schema(description = "공식 여부")
     private boolean isOfficial;
+    @Schema(description = "신규 참여 마감 여부")
+    private boolean joinClosed;
 
     public static OpenChatRoomResponseDto of(ChatRoom room, int currentParticipants, String ownerNickname, boolean isJoined) {
         ChatIdentityMode mode = room.getResolvedIdentityMode();
@@ -52,6 +54,7 @@ public class OpenChatRoomResponseDto {
                 .isJoined(isJoined)
                 .createDate(room.getCreateDate())
                 .isOfficial(room.isOfficial())
+                .joinClosed(room.isJoinClosed())
                 .build();
     }
 }

@@ -13,11 +13,12 @@ import lombok.NoArgsConstructor;
 @Getter
 @NoArgsConstructor
 public class ChatRoomCreateRequestDto {
+    public static final int DEFAULT_MAX_CAPACITY = 500;
+
     @NotBlank(message = "채팅방 제목은 필수입니다.")
     private String title;
 
-    @Min(value = 2, message = "최대 참여 인원은 최소 2명 이상이어야 합니다.")
-    private int maxCapacity;
+    private Integer maxCapacity;
 
     // 구버전 클라이언트 호환용 선택 필드 (identityMode가 없을 때 사용)
     private Boolean isAnonymous;
@@ -31,6 +32,13 @@ public class ChatRoomCreateRequestDto {
     private String description;
 
     private String thumbnailUrl;
+
+    public int getResolvedMaxCapacity() {
+        if (this.maxCapacity != null && this.maxCapacity >= 2) {
+            return this.maxCapacity;
+        }
+        return DEFAULT_MAX_CAPACITY;
+    }
 
     public ChatIdentityMode resolveIdentityMode() {
         if (this.type == ChatRoomType.PERSONAL) {
