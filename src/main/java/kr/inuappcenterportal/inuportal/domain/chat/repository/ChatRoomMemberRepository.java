@@ -59,7 +59,7 @@ public interface ChatRoomMemberRepository extends JpaRepository<ChatRoomMember, 
             """)
     java.util.Set<Long> findMemberIdsByChatRoomId(@Param("roomId") Long roomId);
 
-    @Modifying(clearAutomatically = true)
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("UPDATE ChatRoomMember m SET m.lastReadMessageId = :messageId " +
            "WHERE m.chatRoom = :chatRoom AND m.member.id IN :memberIds AND m.status = 'JOINED'")
     void updateLastReadMessageIdByRoomAndMemberIds(@Param("chatRoom") ChatRoom chatRoom, 

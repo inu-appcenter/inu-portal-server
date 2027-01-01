@@ -168,7 +168,7 @@ public class ChatRoomService {
                 .createDate(now)
                 .modifiedDate(now)
                 .build();
-        chatMessageRepository.save(chatMessage);
+        chatMessageRepository.saveAndFlush(chatMessage);
     }
 
     private List<Long> getSortedLastReadMessageIds(ChatRoom chatRoom) {

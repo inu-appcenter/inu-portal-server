@@ -105,7 +105,7 @@ class ChatRoomServiceReplyTest {
         chatRoomService.sendMessage(req, 1L);
 
         ArgumentCaptor<ChatMessage> msgCaptor = ArgumentCaptor.forClass(ChatMessage.class);
-        verify(chatMessageRepository).save(msgCaptor.capture());
+        verify(chatMessageRepository).saveAndFlush(msgCaptor.capture());
         assertThat(msgCaptor.getValue().getReplyToMessageId()).isEqualTo(123L);
         assertThat(msgCaptor.getValue().getReplyToSenderNickname()).isEqualTo("원본유저");
         assertThat(msgCaptor.getValue().getReplyToContent()).isEqualTo("원본 메시지 내용");
