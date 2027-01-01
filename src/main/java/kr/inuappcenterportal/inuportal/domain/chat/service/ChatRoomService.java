@@ -74,6 +74,11 @@ public class ChatRoomService {
     @Autowired(required = false)
     private ChatRoomAutoJoinRuleRepository chatRoomAutoJoinRuleRepository;
 
+    @Autowired(required = false)
+    private ChatMessageReactionService chatMessageReactionService;
+
+    private static final int MAX_REPLY_CONTENT_LENGTH = 100;
+
     @Value("${jwtSecret}")
     private String salt;
 
@@ -103,9 +108,46 @@ public class ChatRoomService {
         return chatRoomMember;
     }
 
+    private ChatReplyPreviewDto resolveReplyPreview(ChatRoom chatRoom, Long replyToMessageId) {
+        if (replyToMessageId == null) {
+            return null;
+        }
+        Optional<ChatMessage> targetOpt = chatMessageRepository.findById(replyToMessageId);
+        if (targetOpt.isEmpty() || !targetOpt.get().getChatRoom().getId().equals(chatRoom.getId())) {
+            return null;
+        }
+        ChatMessage target = targetOpt.get();
+        String raw = target.getContent() != null ? target.getContent().trim() : "";
+        String preview;
+        if (raw.isEmpty() && target.getImageCount() > 0) {
+            preview = "사진";
+        } else if (raw.length() > MAX_REPLY_CONTENT_LENGTH) {
+            preview = raw.substring(0, MAX_REPLY_CONTENT_LENGTH);
+        } else {
+            preview = raw;
+        }
+        return ChatReplyPreviewDto.builder()
+                .messageId(target.getId())
+                .senderNickname(target.getSenderNickname())
+                .content(preview)
+                .build();
+    }
+
+    public String resolveDisplayNameForMember(ChatRoom chatRoom, Member member, ChatRoomMember membership) {
+        return resolveDisplayName(chatRoom, member, membership);
+    }
+
     private void saveChatMessageImmediately(ChatRoom chatRoom, Member sender, Long messageId,
                                             String content, String senderNickname, int imageCount,
                                             MessageType messageType, String extraData, LocalDateTime now) {
+        saveChatMessageImmediately(chatRoom, sender, messageId, content, senderNickname, imageCount,
+                messageType, extraData, null, now);
+    }
+
+    private void saveChatMessageImmediately(ChatRoom chatRoom, Member sender, Long messageId,
+                                            String content, String senderNickname, int imageCount,
+                                            MessageType messageType, String extraData,
+                                            ChatReplyPreviewDto replyTo, LocalDateTime now) {
         boolean extraDataTooLong = extraData != null && extraData.length() > MAX_EXTRA_DATA_LENGTH;
         MessageType resolvedType = extraDataTooLong ? MessageType.TEXT
                 : (messageType != null ? messageType : MessageType.TEXT);
@@ -120,6 +162,9 @@ public class ChatRoomService {
                 .imageCount(imageCount)
                 .messageType(resolvedType)
                 .extraData(resolvedExtraData)
+                .replyToMessageId(replyTo != null ? replyTo.getMessageId() : null)
+                .replyToSenderNickname(replyTo != null ? replyTo.getSenderNickname() : null)
+                .replyToContent(replyTo != null ? replyTo.getContent() : null)
                 .createDate(now)
                 .modifiedDate(now)
                 .build();
@@ -216,8 +261,10 @@ public class ChatRoomService {
             messageType = MessageType.BOT_QUESTION;
         }
 
+        ChatReplyPreviewDto replyTo = resolveReplyPreview(chatRoom, messageDto.getReplyToMessageId());
+
         saveChatMessageImmediately(chatRoom, sender, messageId, messageDto.getContent(), nickname,
-                messageDto.getImageCount(), messageType, extraData, now);
+                messageDto.getImageCount(), messageType, extraData, replyTo, now);
 
         ChatMessageResponseDto responseDto = ChatMessageResponseDto.builder()
                 .messageId(messageId)
@@ -229,6 +276,7 @@ public class ChatRoomService {
                 .imageCount(messageDto.getImageCount())
                 .messageType(messageType)
                 .extraData(extraData)
+                .replyTo(replyTo)
                 .unreadCount(initialUnreadCount)
                 .createDate(now)
                 .build();
@@ -386,8 +434,10 @@ public class ChatRoomService {
         Long messageId = TSID.fast().toLong();
         LocalDateTime now = LocalDateTime.now();
 
+        ChatReplyPreviewDto replyTo = resolveReplyPreview(chatRoom, messageDto.getReplyToMessageId());
+
         saveChatMessageImmediately(chatRoom, sender, messageId, messageDto.getContent(), nickname,
-                images.size(), MessageType.TEXT, null, now);
+                images.size(), MessageType.TEXT, null, replyTo, now);
 
         imageService.saveChatImage(chatRoom.getId(), messageId, images, chatImagePath);
 
@@ -404,6 +454,7 @@ public class ChatRoomService {
                 .senderChatRoomMemberId(senderChatRoomMember.getId())
                 .content(messageDto.getContent())
                 .imageCount(images.size())
+                .replyTo(replyTo)
                 .unreadCount(initialUnreadCount)
                 .createDate(now)
                 .build();
@@ -432,11 +483,11 @@ public class ChatRoomService {
         }
     }
 
-    private void broadcastReadUpdate(Long roomId) {
+    public void broadcastReadUpdate(Long roomId) {
         messagingTemplate.convertAndSend("/sub/room/" + roomId + "/read", "updated");
     }
 
-    private void saveAndBroadcastSystemMessage(ChatRoom chatRoom, Member actor, Long actorChatRoomMemberId, String content) {
+    public void saveAndBroadcastSystemMessage(ChatRoom chatRoom, Member actor, Long actorChatRoomMemberId, String content) {
         Long messageId = TSID.fast().toLong();
         LocalDateTime now = LocalDateTime.now();
 
@@ -1197,6 +1248,14 @@ public class ChatRoomService {
         // filteredMessages와 sortedReadIds 모두 오름차순 정렬 상태
         List<ChatMessageResponseDto> enrichedMessages = new ArrayList<>(filteredMessages.size());
         int readPtr = 0;
+        List<Long> messageIds = filteredMessages.stream()
+                .map(ChatMessageResponseDto::getMessageId)
+                .filter(Objects::nonNull)
+                .toList();
+        Map<Long, List<ChatReactionSummaryDto>> reactionsMap = chatMessageReactionService != null
+                ? chatMessageReactionService.buildReactionSummaryMap(messageIds, memberId)
+                : Collections.emptyMap();
+
         int totalReaders = sortedReadIds.size();
         for (ChatMessageResponseDto msg : filteredMessages) {
             Long msgId = msg.getMessageId();
@@ -1232,6 +1291,8 @@ public class ChatRoomService {
                     .senderAlias(senderAlias)
                     .messageType(msg.getMessageType())
                     .extraData(msg.getExtraData())
+                    .replyTo(msg.getReplyTo())
+                    .reactions(msgId != null ? reactionsMap.getOrDefault(msgId, Collections.emptyList()) : Collections.emptyList())
                     .createDate(msg.getCreateDate())
                     .build());
         }
@@ -1302,6 +1363,14 @@ public class ChatRoomService {
                         Comparator.nullsLast(Comparator.naturalOrder())))
                 .toList();
 
+        List<Long> olderMsgIds = sortedDtos.stream()
+                .map(ChatMessageResponseDto::getMessageId)
+                .filter(Objects::nonNull)
+                .toList();
+        Map<Long, List<ChatReactionSummaryDto>> olderReactionsMap = chatMessageReactionService != null
+                ? chatMessageReactionService.buildReactionSummaryMap(olderMsgIds, memberId)
+                : Collections.emptyMap();
+
         // 투 포인터로 unreadCount 일괄 계산 (O(M + N))
         List<ChatMessageResponseDto> result = new ArrayList<>(sortedDtos.size());
         int readPtr = 0;
@@ -1333,6 +1402,8 @@ public class ChatRoomService {
                     .senderAlias(senderAlias)
                     .messageType(dto.getMessageType())
                     .extraData(dto.getExtraData())
+                    .replyTo(dto.getReplyTo())
+                    .reactions(msgId != null ? olderReactionsMap.getOrDefault(msgId, Collections.emptyList()) : Collections.emptyList())
                     .createDate(dto.getCreateDate())
                     .build());
         }
@@ -1737,6 +1808,7 @@ public class ChatRoomService {
                 .unreadCount(0)
                 .messageType(message.getMessageType())
                 .extraData(message.getExtraData())
+                .replyTo(ChatMessageResponseDto.toReplyPreview(message))
                 .createDate(message.getCreateDate())
                 .build();
     }

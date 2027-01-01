@@ -11,6 +11,8 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
+import java.time.LocalDateTime;
+
 @Entity
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
@@ -51,6 +53,18 @@ public class ChatRoom extends BaseTimeEntity {
     private boolean joinClosed = false;
 
     private String thumbnailUrl;
+
+    @Column(name = "pinned_message_id")
+    private Long pinnedMessageId;
+
+    @Column(name = "pinned_message_content", length = 500)
+    private String pinnedMessageContent;
+
+    @Column(name = "pinned_message_sender", length = 50)
+    private String pinnedMessageSender;
+
+    @Column(name = "pinned_at")
+    private LocalDateTime pinnedAt;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "creator_id", nullable = false)
@@ -110,5 +124,19 @@ public class ChatRoom extends BaseTimeEntity {
 
     public void updateCreator(Member newCreator) {
         this.creator = newCreator;
+    }
+
+    public void pinNotice(Long messageId, String content, String senderNickname, LocalDateTime pinnedAt) {
+        this.pinnedMessageId = messageId;
+        this.pinnedMessageContent = content;
+        this.pinnedMessageSender = senderNickname;
+        this.pinnedAt = pinnedAt;
+    }
+
+    public void clearNotice() {
+        this.pinnedMessageId = null;
+        this.pinnedMessageContent = null;
+        this.pinnedMessageSender = null;
+        this.pinnedAt = null;
     }
 }

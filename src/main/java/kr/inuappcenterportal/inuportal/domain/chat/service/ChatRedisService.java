@@ -28,7 +28,7 @@ public class ChatRedisService {
     private static final String ROOM_ANON_MAP_KEY_PREFIX = "room:%d:anon_map"; // memberId -> anonNum
     private static final String ROOM_ANON_NUMBERS_KEY_PREFIX = "room:%d:anon_numbers"; // 사용된 익명 번호 Set
     private static final String ROOM_ADMIN_MAP_KEY_PREFIX = "room:%d:admin_map"; // memberId -> adminNum
-    private static final String ROOM_MESSAGES_KEY_PREFIX = "room:%d:messages:v2";
+    private static final String ROOM_MESSAGES_KEY_PREFIX = "room:%d:messages:v3";
     private static final Duration MESSAGE_CACHE_TTL = Duration.ofHours(24);
     private static final int MAX_ANON_NUMBER = 9999;
     private static final int MAX_RETRY_COUNT = 10; // 무한 루프 방지
