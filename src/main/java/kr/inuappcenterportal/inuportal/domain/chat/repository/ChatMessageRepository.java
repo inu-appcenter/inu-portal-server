@@ -16,6 +16,7 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
     List<ChatMessage> findTop2ByChatRoomOrderByCreateDateDesc(ChatRoom chatRoom); // 최신 메시지 2개 조회
     Optional<ChatMessage> findTopByChatRoomOrderByCreateDateDesc(ChatRoom chatRoom);
     long countByChatRoomAndIdGreaterThan(ChatRoom chatRoom, Long lastReadMessageId);
+    long countByChatRoomAndIdGreaterThanAndSenderNicknameNot(ChatRoom chatRoom, Long lastReadMessageId, String senderNickname);
 
     @Query("""
             SELECT crm.member.id, COUNT(cm.id)
@@ -25,6 +26,7 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
               AND crm.status = kr.inuappcenterportal.inuportal.domain.chat.enums.ChatMemberStatus.JOINED
               AND crm.chatRoom.status = kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomStatus.ACTIVE
               AND cm.id > COALESCE(crm.lastReadMessageId, 0L)
+              AND (cm.senderNickname IS NULL OR cm.senderNickname <> '알림')
             GROUP BY crm.member.id
             """)
     List<Object[]> countTotalUnreadByMemberIds(@Param("memberIds") List<Long> memberIds);

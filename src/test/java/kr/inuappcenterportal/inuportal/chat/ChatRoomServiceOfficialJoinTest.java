@@ -1,6 +1,7 @@
 package kr.inuappcenterportal.inuportal.chat;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatMessage;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoom;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoomAutoJoinRule;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoomMember;
@@ -8,6 +9,7 @@ import kr.inuappcenterportal.inuportal.domain.chat.dto.ChatRoomDelegateRequestDt
 import kr.inuappcenterportal.inuportal.domain.chat.dto.ChatRoomMemberResponseDto;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.ChatRoomResponseDto;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.OpenChatRoomResponseDto;
+import kr.inuappcenterportal.inuportal.domain.chat.dto.UnreadTotalCountResponseDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.MemberProfileResponseDto;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.AutoJoinTargetType;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatIdentityMode;
@@ -34,6 +36,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.Page;
@@ -49,6 +52,8 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -437,5 +442,79 @@ class ChatRoomServiceOfficialJoinTest {
                 .isInstanceOf(MyException.class)
                 .extracting("errorCode")
                 .isEqualTo(MyErrorCode.HAS_NOT_POST_AUTHORIZATION);
+    }
+
+    @Test
+    @DisplayName("신규·재입장 일반 회원은 '들어왔어요.' 시스템 메시지를 발송하고, 공식방 운영자 입장은 발송하지 않는다")
+    void joinChatRoom_sendsEnterSystemMessageOnlyForRegularJoinAndRejoin() {
+        Member admin = Member.builder().studentId("20200018").roles(List.of("ROLE_ADMIN")).build();
+        ReflectionTestUtils.setField(admin, "id", 3L);
+        ReflectionTestUtils.setField(admin, "nickname", "관리자");
+
+        Member student = Member.builder().studentId("20260001").roles(List.of("ROLE_USER")).build();
+        ReflectionTestUtils.setField(student, "id", 85L);
+        ReflectionTestUtils.setField(student, "nickname", "김신입");
+
+        ChatRoom room = ChatRoom.builder()
+                .title("2026 신입생 톡방")
+                .maxCapacity(5000)
+                .identityMode(ChatIdentityMode.NICKNAME)
+                .type(ChatRoomType.OPEN)
+                .creator(admin)
+                .isOfficial(true)
+                .build();
+        ReflectionTestUtils.setField(room, "id", 43L);
+        ReflectionTestUtils.setField(room, "status", ChatRoomStatus.ACTIVE);
+
+        when(chatRoomRepository.findByIdForUpdate(43L)).thenReturn(Optional.of(room));
+        when(memberRepository.findById(85L)).thenReturn(Optional.of(student));
+        when(memberRepository.findById(3L)).thenReturn(Optional.of(admin));
+        when(chatRoomMemberRepository.findByChatRoomAndMember(room, student)).thenReturn(Optional.empty());
+        when(chatRoomMemberRepository.findByChatRoomAndMember(room, admin)).thenReturn(Optional.empty());
+        when(chatRoomMemberRepository.countByChatRoomAndStatus(room, ChatMemberStatus.JOINED)).thenReturn(2);
+        when(chatRoomMemberRepository.save(any(ChatRoomMember.class))).thenAnswer(inv -> {
+            ChatRoomMember saved = inv.getArgument(0);
+            ReflectionTestUtils.setField(saved, "id", 200L);
+            return saved;
+        });
+
+        chatRoomService.joinChatRoom(43L, 85L);
+        ArgumentCaptor<ChatMessage> msgCaptor = ArgumentCaptor.forClass(ChatMessage.class);
+        verify(chatMessageRepository).save(msgCaptor.capture());
+        assertThat(msgCaptor.getValue().getSenderNickname()).isEqualTo("알림");
+        assertThat(msgCaptor.getValue().getContent()).isEqualTo("김신입님이 들어왔어요.");
+
+        // 공식방 운영자 신규 입장은 시스템 메시지를 남기지 않는다
+        org.mockito.Mockito.clearInvocations(chatMessageRepository);
+        chatRoomService.joinChatRoom(43L, 3L);
+        verify(chatMessageRepository, never()).save(any(ChatMessage.class));
+    }
+
+    @Test
+    @DisplayName("getTotalUnreadCount는 ACTIVE 방만 대상으로 '알림' 시스템 메시지를 제외해 집계한다")
+    void getTotalUnreadCount_excludesSystemMessagesAndInactiveRooms() {
+        Member student = Member.builder().studentId("20260001").roles(List.of("ROLE_USER")).build();
+        ReflectionTestUtils.setField(student, "id", 85L);
+
+        ChatRoom activeRoom = ChatRoom.builder().title("활성방").maxCapacity(10).type(ChatRoomType.OPEN).creator(student).build();
+        ReflectionTestUtils.setField(activeRoom, "status", ChatRoomStatus.ACTIVE);
+        ChatRoom closedRoom = ChatRoom.builder().title("폐쇄방").maxCapacity(10).type(ChatRoomType.OPEN).creator(student).build();
+        ReflectionTestUtils.setField(closedRoom, "status", ChatRoomStatus.CLOSED);
+
+        ChatRoomMember activeM = ChatRoomMember.builder().chatRoom(activeRoom).member(student).build();
+        ReflectionTestUtils.setField(activeM, "lastReadMessageId", 10L);
+        ChatRoomMember closedM = ChatRoomMember.builder().chatRoom(closedRoom).member(student).build();
+        ReflectionTestUtils.setField(closedM, "lastReadMessageId", 0L);
+
+        when(memberRepository.findById(85L)).thenReturn(Optional.of(student));
+        when(chatRoomMemberRepository.findAllByMemberAndStatus(student, ChatMemberStatus.JOINED))
+                .thenReturn(List.of(activeM, closedM));
+        when(chatMessageRepository.countByChatRoomAndIdGreaterThanAndSenderNicknameNot(activeRoom, 10L, "알림"))
+                .thenReturn(3L);
+
+        UnreadTotalCountResponseDto res = chatRoomService.getTotalUnreadCount(85L);
+        assertThat(res.getTotalUnreadCount()).isEqualTo(3L);
+        verify(chatMessageRepository, never())
+                .countByChatRoomAndIdGreaterThanAndSenderNicknameNot(closedRoom, 0L, "알림");
     }
 }
