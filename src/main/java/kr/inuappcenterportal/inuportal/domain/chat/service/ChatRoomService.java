@@ -991,7 +991,7 @@ public class ChatRoomService {
         if (existingMember.isPresent()) {
             ChatRoomMember m = existingMember.get();
             if (m.getStatus() == ChatMemberStatus.KICKED) {
-                throw new MyException(MyErrorCode.HAS_NOT_POST_AUTHORIZATION); // 강퇴당한 경우 재입장 불가
+                throw new MyException(MyErrorCode.KICKED_CHATROOM_MEMBER); // 강퇴당한 경우 재입장 불가
             }
             if (m.getStatus() == ChatMemberStatus.LEFT) {
                 if (chatRoom.isJoinClosed()) {
