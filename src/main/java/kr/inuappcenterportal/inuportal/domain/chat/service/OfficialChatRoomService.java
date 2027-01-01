@@ -204,7 +204,7 @@ public class OfficialChatRoomService {
     public PresetResult createPresetRooms(AdminChatRoomPresetRequestDto dto, Long adminId) {
         Member admin = memberRepository.findById(adminId)
                 .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
-        ChatIdentityMode mode = dto.getIdentityMode() != null ? dto.getIdentityMode() : ChatIdentityMode.REAL_NAME;
+        ChatIdentityMode mode = dto.getIdentityMode() != null ? dto.getIdentityMode() : ChatIdentityMode.NICKNAME;
         boolean autoJoin = dto.getAutoJoinEnabled() == null || dto.getAutoJoinEnabled();
         boolean discoverable = Boolean.TRUE.equals(dto.getDiscoverable());
 

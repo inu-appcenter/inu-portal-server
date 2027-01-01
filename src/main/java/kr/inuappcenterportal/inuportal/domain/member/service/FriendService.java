@@ -1,5 +1,9 @@
 package kr.inuappcenterportal.inuportal.domain.member.service;
 
+import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoom;
+import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoomMember;
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatMemberStatus;
+import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatRoomMemberRepository;
 import kr.inuappcenterportal.inuportal.domain.firebase.enums.FcmMessageType;
 import kr.inuappcenterportal.inuportal.domain.firebase.service.FcmAsyncService;
 import kr.inuappcenterportal.inuportal.domain.member.dto.FriendAliasRequestDto;
@@ -34,6 +38,7 @@ public class FriendService {
     private final FriendRepository friendRepository;
     private final MemberRepository memberRepository;
     private final BlockRepository blockRepository;
+    private final ChatRoomMemberRepository chatRoomMemberRepository;
     private final FcmAsyncService fcmAsyncService;
 
     @Transactional
@@ -42,7 +47,27 @@ public class FriendService {
                 .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
 
         Member receiver;
-        if (requestDto.getTargetMemberId() != null) {
+        if (requestDto.getChatRoomMemberId() != null) {
+            ChatRoomMember targetChatMember = chatRoomMemberRepository.findById(requestDto.getChatRoomMemberId())
+                    .orElseThrow(() -> new MyException(MyErrorCode.NOT_CHATROOM_MEMBER));
+            ChatRoom chatRoom = targetChatMember.getChatRoom();
+            boolean isSameRoomJoined = chatRoomMemberRepository.existsByChatRoomIdAndMemberIdAndStatus(
+                    chatRoom.getId(), memberId, ChatMemberStatus.JOINED);
+            if (!isSameRoomJoined || targetChatMember.getStatus() != ChatMemberStatus.JOINED) {
+                throw new MyException(MyErrorCode.NOT_CHATROOM_MEMBER);
+            }
+            if (chatRoom.getResolvedIdentityMode().isAnonymous()) {
+                throw new MyException(MyErrorCode.INVALID_INPUT);
+            }
+            Member target = targetChatMember.getMember();
+            if (target == null || target.isWithdrawn()) {
+                throw new MyException(MyErrorCode.USER_NOT_FOUND);
+            }
+            if (chatRoom.isOfficial() && target.getRoles() != null && target.getRoles().contains("ROLE_ADMIN")) {
+                throw new MyException(MyErrorCode.INVALID_OFFICIAL_CHAT_TARGET);
+            }
+            receiver = target;
+        } else if (requestDto.getTargetMemberId() != null) {
             receiver = memberRepository.findById(requestDto.getTargetMemberId())
                     .filter(m -> !m.isWithdrawn())
                     .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
