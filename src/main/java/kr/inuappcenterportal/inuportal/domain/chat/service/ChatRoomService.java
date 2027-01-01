@@ -216,8 +216,14 @@ public class ChatRoomService {
         return member != null && member.getRoles() != null && member.getRoles().contains("ROLE_ADMIN");
     }
 
+    private boolean isOfficialPersonalAdmin(ChatRoom chatRoom, Member member) {
+        return chatRoom.isOfficial()
+                && chatRoom.getType() == ChatRoomType.PERSONAL
+                && isAdminMember(member);
+    }
+
     private String resolveDisplayName(ChatRoom chatRoom, Member member, ChatRoomMember membership) {
-        if (chatRoom.isOfficial() && isAdminMember(member)) {
+        if (isOfficialPersonalAdmin(chatRoom, member)) {
             return chatRedisService.getOrAssignAdminNickname(chatRoom.getId(), member.getId());
         }
         ChatIdentityMode mode = chatRoom.getResolvedIdentityMode();
@@ -495,6 +501,73 @@ public class ChatRoomService {
     }
 
     private static final String SYSTEM_SENDER_NICKNAME = "알림";
+    private static final String OFFICIAL_ADMIN_NICKNAME = "INTIP 운영자";
+    private static final String OFFICIAL_ADMIN_SENDER_HASH = "OFFICIAL_ADMIN";
+
+    @Transactional
+    public ChatMessageResponseDto sendOfficialAdminMessage(Long roomId, String content, boolean pinAsNotice, Long adminId) {
+        Member admin = memberRepository.findById(adminId)
+                .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
+        if (!isAdminMember(admin)) {
+            throw new MyException(MyErrorCode.NOT_ADMIN);
+        }
+
+        ChatRoom chatRoom = chatRoomRepository.findById(roomId)
+                .orElseThrow(() -> new MyException(MyErrorCode.NOT_FOUND_CHATROOM));
+        if (chatRoom.getType() != ChatRoomType.OPEN || !chatRoom.isOfficial()) {
+            throw new MyException(MyErrorCode.HAS_NOT_POST_AUTHORIZATION);
+        }
+        if (chatRoom.getStatus() == ChatRoomStatus.CLOSED) {
+            throw new MyException(MyErrorCode.CHATROOM_CLOSED);
+        }
+
+        String trimmed = content == null ? "" : content.trim();
+        if (trimmed.isEmpty()) {
+            throw new MyException(MyErrorCode.INVALID_INPUT);
+        }
+
+        Long messageId = TSID.fast().toLong();
+        LocalDateTime now = LocalDateTime.now();
+        Set<String> activeUserIds = chatRedisService.getRoomUserIds(roomId);
+        int totalJoined = chatRoomMemberRepository.countByChatRoomAndStatus(chatRoom, ChatMemberStatus.JOINED);
+        int initialUnreadCount = Math.max(0, totalJoined - activeUserIds.size());
+
+        ChatMessage chatMessage = ChatMessage.builder()
+                .id(messageId)
+                .chatRoom(chatRoom)
+                .sender(admin)
+                .content(trimmed)
+                .senderNickname(OFFICIAL_ADMIN_NICKNAME)
+                .imageCount(0)
+                .messageType(MessageType.TEXT)
+                .createDate(now)
+                .modifiedDate(now)
+                .build();
+        chatMessageRepository.save(chatMessage);
+
+        ChatMessageResponseDto dto = ChatMessageResponseDto.builder()
+                .messageId(messageId)
+                .roomId(roomId)
+                .senderNickname(OFFICIAL_ADMIN_NICKNAME)
+                .senderHash(OFFICIAL_ADMIN_SENDER_HASH)
+                .senderChatRoomMemberId(null)
+                .content(trimmed)
+                .imageCount(0)
+                .unreadCount(initialUnreadCount)
+                .messageType(MessageType.TEXT)
+                .createDate(now)
+                .build();
+
+        broadcastAndCache(roomId, dto);
+
+        if (pinAsNotice) {
+            chatRoom.pinNotice(messageId, trimmed, OFFICIAL_ADMIN_NICKNAME, now);
+            broadcastReadUpdate(roomId);
+        }
+
+        sendChatNotification(chatRoom, admin, OFFICIAL_ADMIN_NICKNAME, trimmed);
+        return dto;
+    }
 
     public void saveAndBroadcastSystemMessage(ChatRoom chatRoom, Member actor, Long actorChatRoomMemberId, String content) {
         Long messageId = TSID.fast().toLong();
@@ -867,7 +940,7 @@ public class ChatRoomService {
         if (target.getId().equals(memberId)) {
             throw new MyException(MyErrorCode.NOT_SELF_CHAT);
         }
-        if (sourceRoom.isOfficial() && isAdminMember(target)) {
+        if (isOfficialPersonalAdmin(sourceRoom, target)) {
             throw new MyException(MyErrorCode.INVALID_OFFICIAL_CHAT_TARGET);
         }
 
@@ -1162,7 +1235,7 @@ public class ChatRoomService {
         return members.stream().map(m -> {
             Member member = m.getMember();
             String nickname = resolveDisplayName(chatRoom, member, m);
-            boolean isOfficialAdmin = chatRoom.isOfficial() && isAdminMember(member);
+            boolean isOfficialAdmin = isOfficialPersonalAdmin(chatRoom, member);
             boolean hideIdentity = isAnonymousRoom || isOfficialAdmin;
             String friendAlias = hideIdentity ? null : friendAliasMap.get(member.getId());
 
@@ -1303,9 +1376,10 @@ public class ChatRoomService {
                 }
             }
             int unread = (msgId != null && !SYSTEM_SENDER_NICKNAME.equals(msg.getSenderNickname())) ? readPtr : 0;
+            boolean isOfficialBroadcast = OFFICIAL_ADMIN_NICKNAME.equals(msg.getSenderNickname());
 
             String senderAlias = null;
-            if (!chatRoom.isAnonymous()) {
+            if (!chatRoom.isAnonymous() && !isOfficialBroadcast) {
                 if (msg.getSenderChatRoomMemberId() != null) {
                     Long actualSenderMemberId = chatRoomMemberIdToMemberIdMap.get(msg.getSenderChatRoomMemberId());
                     if (actualSenderMemberId != null) {
@@ -1321,8 +1395,8 @@ public class ChatRoomService {
                     .messageId(msg.getMessageId())
                     .roomId(msg.getRoomId())
                     .senderNickname(msg.getSenderNickname())
-                    .senderHash(msg.getSenderHash())
-                    .senderChatRoomMemberId(msg.getSenderChatRoomMemberId())
+                    .senderHash(isOfficialBroadcast ? OFFICIAL_ADMIN_SENDER_HASH : msg.getSenderHash())
+                    .senderChatRoomMemberId(isOfficialBroadcast ? null : msg.getSenderChatRoomMemberId())
                     .content(msg.getContent())
                     .imageCount(msg.getImageCount())
                     .unreadCount(unread)
@@ -1426,8 +1500,9 @@ public class ChatRoomService {
                 }
             }
             int unread = (msgId != null && !SYSTEM_SENDER_NICKNAME.equals(dto.getSenderNickname())) ? readPtr : 0;
+            boolean isOfficialBroadcast = OFFICIAL_ADMIN_NICKNAME.equals(dto.getSenderNickname());
             String senderAlias = null;
-            if (!chatRoom.isAnonymous() && dto.getSenderChatRoomMemberId() != null) {
+            if (!chatRoom.isAnonymous() && !isOfficialBroadcast && dto.getSenderChatRoomMemberId() != null) {
                 Long actualSenderMemberId = chatRoomMemberIdToMemberIdMap.get(dto.getSenderChatRoomMemberId());
                 if (actualSenderMemberId != null) {
                     senderAlias = friendAliasMap.get(actualSenderMemberId);
@@ -1437,8 +1512,8 @@ public class ChatRoomService {
                     .messageId(dto.getMessageId())
                     .roomId(dto.getRoomId())
                     .senderNickname(dto.getSenderNickname())
-                    .senderHash(dto.getSenderHash())
-                    .senderChatRoomMemberId(dto.getSenderChatRoomMemberId())
+                    .senderHash(isOfficialBroadcast ? OFFICIAL_ADMIN_SENDER_HASH : dto.getSenderHash())
+                    .senderChatRoomMemberId(isOfficialBroadcast ? null : dto.getSenderChatRoomMemberId())
                     .content(dto.getContent())
                     .imageCount(dto.getImageCount())
                     .unreadCount(unread)
@@ -1765,7 +1840,7 @@ public class ChatRoomService {
 
         ChatIdentityMode identityMode = chatRoom.getResolvedIdentityMode();
         boolean isAnonymousRoom = identityMode.isAnonymous();
-        boolean isOfficialAdmin = chatRoom.isOfficial() && isAdminMember(target);
+        boolean isOfficialAdmin = isOfficialPersonalAdmin(chatRoom, target);
         boolean hideIdentity = isAnonymousRoom || isOfficialAdmin;
         String nickname = resolveDisplayName(chatRoom, target, targetMember);
 
@@ -1956,18 +2031,26 @@ public class ChatRoomService {
 
     private ChatMessageResponseDto convertToDto(ChatMessage message, Map<Long, Long> memberIdToChatRoomMemberIdMap) {
         String nickname = message.getSenderNickname();
-        if (message.getChatRoom().isOfficial() && message.getSender().getRoles().contains("ROLE_ADMIN")) {
-            nickname = chatRedisService.getOrAssignAdminNickname(message.getChatRoom().getId(),
-                    message.getSender().getId());
-        }
+        String senderHash;
+        Long senderChatRoomMemberId;
 
-        Long senderChatRoomMemberId = memberIdToChatRoomMemberIdMap.get(message.getSender().getId());
+        if (OFFICIAL_ADMIN_NICKNAME.equals(nickname)) {
+            senderHash = OFFICIAL_ADMIN_SENDER_HASH;
+            senderChatRoomMemberId = null;
+        } else {
+            if (isOfficialPersonalAdmin(message.getChatRoom(), message.getSender())) {
+                nickname = chatRedisService.getOrAssignAdminNickname(message.getChatRoom().getId(),
+                        message.getSender().getId());
+            }
+            senderHash = getSenderHash(message.getChatRoom().getId(), message.getSender().getId());
+            senderChatRoomMemberId = memberIdToChatRoomMemberIdMap.get(message.getSender().getId());
+        }
 
         return ChatMessageResponseDto.builder()
                 .messageId(message.getId())
                 .roomId(message.getChatRoom().getId())
                 .senderNickname(nickname)
-                .senderHash(getSenderHash(message.getChatRoom().getId(), message.getSender().getId()))
+                .senderHash(senderHash)
                 .senderChatRoomMemberId(senderChatRoomMemberId)
                 .content(message.getContent())
                 .imageCount(message.getImageCount())

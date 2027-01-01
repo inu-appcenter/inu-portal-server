@@ -4,12 +4,15 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import kr.inuappcenterportal.inuportal.domain.chat.dto.AdminChatRoomMessageRequestDto;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.AdminChatRoomPresetPreviewItemDto;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.AdminChatRoomPresetRequestDto;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.AdminEligibleCountPreviewRequestDto;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.AdminEligibleCountPreviewResponseDto;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.AdminOfficialChatRoomCreateRequestDto;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.AdminOfficialChatRoomResponseDto;
+import kr.inuappcenterportal.inuportal.domain.chat.dto.ChatMessageResponseDto;
+import kr.inuappcenterportal.inuportal.domain.chat.service.ChatRoomService;
 import kr.inuappcenterportal.inuportal.domain.chat.service.OfficialChatRoomService;
 import kr.inuappcenterportal.inuportal.global.dto.ResponseDto;
 import lombok.RequiredArgsConstructor;
@@ -29,6 +32,7 @@ import java.util.List;
 public class AdminChatRoomController {
 
     private final OfficialChatRoomService officialChatRoomService;
+    private final ChatRoomService chatRoomService;
 
     @Operation(summary = "공식/이벤트 자동참여 채팅방 목록 조회")
     @GetMapping
@@ -89,5 +93,18 @@ public class AdminChatRoomController {
     public ResponseEntity<ResponseDto<Void>> closeOfficialRoom(@PathVariable Long roomId) {
         officialChatRoomService.closeOfficialRoom(roomId);
         return ResponseEntity.ok(ResponseDto.of(null, "채팅방이 폐쇄되었습니다."));
+    }
+
+    @Operation(summary = "공식 채팅방 INTIP 운영자 명의 메시지 발송")
+    @PostMapping("/{roomId}/messages")
+    public ResponseEntity<ResponseDto<ChatMessageResponseDto>> sendOfficialAdminMessage(
+            @PathVariable Long roomId,
+            @Valid @RequestBody AdminChatRoomMessageRequestDto requestDto,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        Long adminId = Long.parseLong(userDetails.getUsername());
+        ChatMessageResponseDto sent = chatRoomService.sendOfficialAdminMessage(
+                roomId, requestDto.getContent(), requestDto.isPinAsNotice(), adminId);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ResponseDto.of(sent, "INTIP 운영자 명의로 메시지를 보냈습니다."));
     }
 }

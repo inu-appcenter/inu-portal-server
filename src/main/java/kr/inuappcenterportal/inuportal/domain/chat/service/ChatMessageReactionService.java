@@ -8,6 +8,7 @@ import kr.inuappcenterportal.inuportal.domain.chat.dto.ChatMessageReactionDetail
 import kr.inuappcenterportal.inuportal.domain.chat.dto.ChatReactionSummaryDto;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatIdentityMode;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatMemberStatus;
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomType;
 import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatMessageReactionRepository;
 import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatMessageRepository;
 import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatRoomMemberRepository;
@@ -141,11 +142,12 @@ public class ChatMessageReactionService {
                 displayName = "(알 수 없음)";
                 fireId = null;
             } else {
-                boolean isOfficialAdmin = chatRoom.isOfficial()
+                boolean isOfficialPersonalAdmin = chatRoom.isOfficial()
+                        && chatRoom.getType() == ChatRoomType.PERSONAL
                         && member.getRoles() != null
                         && member.getRoles().contains("ROLE_ADMIN");
                 displayName = resolveDisplayName(chatRoom, identityMode, member, membership);
-                fireId = (isAnonymous || isOfficialAdmin) ? null : member.getFireId();
+                fireId = (isAnonymous || isOfficialPersonalAdmin) ? null : member.getFireId();
             }
 
             details.add(ChatMessageReactionDetailDto.builder()
@@ -161,7 +163,10 @@ public class ChatMessageReactionService {
     }
 
     private String resolveDisplayName(ChatRoom chatRoom, ChatIdentityMode mode, Member member, ChatRoomMember membership) {
-        if (chatRoom.isOfficial() && member.getRoles() != null && member.getRoles().contains("ROLE_ADMIN")) {
+        if (chatRoom.isOfficial()
+                && chatRoom.getType() == ChatRoomType.PERSONAL
+                && member.getRoles() != null
+                && member.getRoles().contains("ROLE_ADMIN")) {
             return chatRedisService.getOrAssignAdminNickname(chatRoom.getId(), member.getId());
         }
         return switch (mode) {
