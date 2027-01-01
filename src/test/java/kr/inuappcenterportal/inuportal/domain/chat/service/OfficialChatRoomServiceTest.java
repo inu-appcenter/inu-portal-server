@@ -271,5 +271,7 @@ class OfficialChatRoomServiceTest {
         ArgumentCaptor<ChatRoom> roomCaptor = ArgumentCaptor.forClass(ChatRoom.class);
         verify(chatRoomRepository).save(roomCaptor.capture());
         assertThat(roomCaptor.getValue().getTitle()).isEqualTo("2026학번 경영학부 신입생방");
+        // 방 생성 시 생성자 개인 계정을 참여자로 자동 추가하지 않는다.
+        verify(chatRoomMemberRepository, never()).save(any(ChatRoomMember.class));
     }
 }

@@ -229,7 +229,7 @@ class ChatMessageReactionServiceTest {
     }
 
     @Test
-    @DisplayName("공식방 리액션 상세 조회에서 운영자(ROLE_ADMIN)는 운영자 닉네임만 표시되고 fireId가 null이다")
+    @DisplayName("공식 1:1 상담방 리액션 상세 조회에서 운영자(ROLE_ADMIN)는 운영자 닉네임만 표시되고 fireId가 null이다")
     void getReactionDetails_officialRoomHidesAdminFireId() {
         Member admin = Member.builder().studentId("20200018").roles(List.of("ROLE_ADMIN")).build();
         ReflectionTestUtils.setField(admin, "id", 1L);
@@ -237,9 +237,9 @@ class ChatMessageReactionServiceTest {
         ReflectionTestUtils.setField(admin, "fireId", 8L);
 
         ChatRoom room = ChatRoom.builder()
-                .title("공식 신입생방")
-                .maxCapacity(500)
-                .type(ChatRoomType.OPEN)
+                .title("INTIP 운영자")
+                .maxCapacity(10)
+                .type(ChatRoomType.PERSONAL)
                 .identityMode(ChatIdentityMode.REAL_NAME)
                 .isOfficial(true)
                 .creator(admin)

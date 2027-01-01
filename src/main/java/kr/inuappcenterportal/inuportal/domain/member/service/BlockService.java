@@ -2,6 +2,7 @@ package kr.inuappcenterportal.inuportal.domain.member.service;
 
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoomMember;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatMemberStatus;
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomType;
 import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatRoomMemberRepository;
 import kr.inuappcenterportal.inuportal.domain.member.dto.BlockResponseDto;
 import kr.inuappcenterportal.inuportal.domain.member.model.Block;
@@ -109,6 +110,7 @@ public class BlockService {
             throw new MyException(MyErrorCode.USER_NOT_FOUND);
         }
         if (targetChatMember.getChatRoom().isOfficial()
+                && targetChatMember.getChatRoom().getType() == ChatRoomType.PERSONAL
                 && blocked.getRoles() != null
                 && blocked.getRoles().contains("ROLE_ADMIN")) {
             throw new MyException(MyErrorCode.INVALID_INPUT);
