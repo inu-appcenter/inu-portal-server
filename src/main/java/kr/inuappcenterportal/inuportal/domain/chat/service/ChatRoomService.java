@@ -1455,13 +1455,34 @@ public class ChatRoomService {
         ChatRoom chatRoom = chatRoomRepository.findById(roomId)
                 .orElseThrow(() -> new MyException(MyErrorCode.NOT_FOUND_CHATROOM));
 
-        if (chatRoom.getType() != ChatRoomType.OPEN) {
-            throw new MyException(MyErrorCode.HAS_NOT_POST_AUTHORIZATION); // 오픈채팅이 아니면 접근 불가
+        if (chatRoom.getType() != ChatRoomType.OPEN || chatRoom.getStatus() != ChatRoomStatus.ACTIVE) {
+            throw new MyException(MyErrorCode.HAS_NOT_POST_AUTHORIZATION);
         }
 
+        if (chatRoomAutoJoinRuleRepository != null) {
+            Optional<ChatRoomAutoJoinRule> ruleOpt = chatRoomAutoJoinRuleRepository.findByChatRoomId(roomId);
+            if (ruleOpt.isPresent() && !ruleOpt.get().isDiscoverable()) {
+                throw new MyException(MyErrorCode.HAS_NOT_POST_AUTHORIZATION);
+            }
+        }
+
+        boolean maskRealName = chatRoom.getResolvedIdentityMode() == ChatIdentityMode.REAL_NAME;
         List<ChatMessage> messages = chatMessageRepository.findTop2ByChatRoomOrderByCreateDateDesc(chatRoom);
         return messages.stream()
-                .map(PublicChatMessageResponseDto::from)
+                .map(msg -> {
+                    PublicChatMessageResponseDto dto = PublicChatMessageResponseDto.from(msg);
+                    if (!maskRealName || SYSTEM_SENDER_NICKNAME.equals(dto.getSenderNickname())) {
+                        return dto;
+                    }
+                    return PublicChatMessageResponseDto.builder()
+                            .messageId(dto.getMessageId())
+                            .senderNickname("인천대 학생")
+                            .content(dto.getContent())
+                            .createDate(dto.getCreateDate())
+                            .imageCount(dto.getImageCount())
+                            .unreadCount(dto.getUnreadCount())
+                            .build();
+                })
                 .collect(Collectors.toList());
     }
 

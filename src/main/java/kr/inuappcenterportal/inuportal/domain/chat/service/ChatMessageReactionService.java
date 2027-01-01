@@ -141,8 +141,11 @@ public class ChatMessageReactionService {
                 displayName = "(알 수 없음)";
                 fireId = null;
             } else {
+                boolean isOfficialAdmin = chatRoom.isOfficial()
+                        && member.getRoles() != null
+                        && member.getRoles().contains("ROLE_ADMIN");
                 displayName = resolveDisplayName(chatRoom, identityMode, member, membership);
-                fireId = isAnonymous ? null : member.getFireId();
+                fireId = (isAnonymous || isOfficialAdmin) ? null : member.getFireId();
             }
 
             details.add(ChatMessageReactionDetailDto.builder()

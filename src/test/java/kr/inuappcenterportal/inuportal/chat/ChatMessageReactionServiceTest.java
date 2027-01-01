@@ -227,4 +227,44 @@ class ChatMessageReactionServiceTest {
                 .extracting("errorCode")
                 .isEqualTo(MyErrorCode.NOT_CHATROOM_MEMBER);
     }
+
+    @Test
+    @DisplayName("공식방 리액션 상세 조회에서 운영자(ROLE_ADMIN)는 운영자 닉네임만 표시되고 fireId가 null이다")
+    void getReactionDetails_officialRoomHidesAdminFireId() {
+        Member admin = Member.builder().studentId("20200018").roles(List.of("ROLE_ADMIN")).build();
+        ReflectionTestUtils.setField(admin, "id", 1L);
+        ReflectionTestUtils.setField(admin, "nickname", "관리자실명");
+        ReflectionTestUtils.setField(admin, "fireId", 8L);
+
+        ChatRoom room = ChatRoom.builder()
+                .title("공식 신입생방")
+                .maxCapacity(500)
+                .type(ChatRoomType.OPEN)
+                .identityMode(ChatIdentityMode.REAL_NAME)
+                .isOfficial(true)
+                .creator(admin)
+                .build();
+        ReflectionTestUtils.setField(room, "id", 43L);
+
+        ChatRoomMember adminMembership = ChatRoomMember.builder().chatRoom(room).member(admin).build();
+        ReflectionTestUtils.setField(adminMembership, "id", 301L);
+
+        ChatMessage msg = ChatMessage.builder().id(600L).chatRoom(room).sender(admin).senderNickname("운영자1").content("공지").imageCount(0).build();
+        ChatMessageReaction rHeart = ChatMessageReaction.builder().chatMessageId(600L).memberId(1L).emoji("❤️").build();
+
+        when(chatRoomRepository.findById(43L)).thenReturn(Optional.of(room));
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(admin));
+        when(chatRoomMemberRepository.findByChatRoomAndMember(room, admin)).thenReturn(Optional.of(adminMembership));
+        when(chatMessageRepository.findById(600L)).thenReturn(Optional.of(msg));
+        when(reactionRepository.findAllByChatMessageId(600L)).thenReturn(List.of(rHeart));
+        when(memberRepository.findAllById(any())).thenReturn(List.of(admin));
+        when(chatRoomMemberRepository.findAllByChatRoomAndMemberIdIn(eq(room), any())).thenReturn(List.of(adminMembership));
+        when(chatRedisService.getOrAssignAdminNickname(43L, 1L)).thenReturn("운영자1");
+
+        List<ChatMessageReactionDetailDto> details = reactionService.getReactionDetails(43L, 600L, 1L);
+
+        assertThat(details).hasSize(1);
+        assertThat(details.get(0).getDisplayName()).isEqualTo("운영자1");
+        assertThat(details.get(0).getFireId()).isNull();
+    }
 }
