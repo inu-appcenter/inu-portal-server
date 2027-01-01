@@ -3,7 +3,10 @@ package kr.inuappcenterportal.inuportal.domain.chat.service;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoom;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoomAutoJoinRule;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoomMember;
+import kr.inuappcenterportal.inuportal.domain.chat.dto.AdminChatRoomPresetPreviewItemDto;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.AdminChatRoomPresetRequestDto;
+import kr.inuappcenterportal.inuportal.domain.chat.dto.AdminEligibleCountPreviewRequestDto;
+import kr.inuappcenterportal.inuportal.domain.chat.dto.AdminEligibleCountPreviewResponseDto;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.AdminOfficialChatRoomCreateRequestDto;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.AdminOfficialChatRoomResponseDto;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.AutoJoinTargetType;
@@ -34,6 +37,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -97,6 +101,7 @@ public class OfficialChatRoomService {
                 .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
 
         String normalizedTargetValue = normalizeTargetValue(dto.getTargetType(), dto.getTargetValue());
+        String normalizedAdmissionYear = normalizeTargetAdmissionYear(dto.getTargetType(), dto.getTargetAdmissionYear());
         ChatRoom chatRoom = chatRoomRepository.save(ChatRoom.builder()
                 .title(dto.getTitle().trim())
                 .description(dto.getDescription())
@@ -112,6 +117,7 @@ public class OfficialChatRoomService {
                 .chatRoom(chatRoom)
                 .targetType(dto.getTargetType())
                 .targetValue(normalizedTargetValue)
+                .targetAdmissionYear(normalizedAdmissionYear)
                 .autoJoinEnabled(dto.isAutoJoinEnabled())
                 .discoverable(dto.isDiscoverable())
                 .startsAt(dto.getStartsAt())
@@ -131,65 +137,174 @@ public class OfficialChatRoomService {
         return new CreateResult(AdminOfficialChatRoomResponseDto.of(rule, currentParticipants), addedCount);
     }
 
+    @Transactional(readOnly = true)
+    public AdminEligibleCountPreviewResponseDto previewEligibleCount(AdminEligibleCountPreviewRequestDto dto) {
+        String normalizedValue = normalizeTargetValueForPreview(dto.getTargetType(), dto.getTargetValue());
+        if (normalizedValue == null && dto.getTargetType() != AutoJoinTargetType.ALL
+                && dto.getTargetType() != AutoJoinTargetType.FRESHMAN) {
+            return new AdminEligibleCountPreviewResponseDto(0);
+        }
+        String normalizedYear = normalizeTargetAdmissionYearQuiet(dto.getTargetType(), dto.getTargetAdmissionYear());
+        ChatRoomAutoJoinRule probe = ChatRoomAutoJoinRule.builder()
+                .targetType(dto.getTargetType())
+                .targetValue(normalizedValue)
+                .targetAdmissionYear(normalizedYear)
+                .autoJoinEnabled(true)
+                .discoverable(false)
+                .build();
+        List<Member> activeMembers = memberRepository.findAllActive();
+        int count = 0;
+        for (Member candidate : activeMembers) {
+            if (probe.matchesMember(candidate)) {
+                count++;
+            }
+        }
+        return new AdminEligibleCountPreviewResponseDto(count);
+    }
+
+    private record PresetCandidate(
+            AutoJoinTargetType targetType,
+            String targetValue,
+            String targetLabel,
+            String targetAdmissionYear,
+            String title,
+            String description,
+            int defaultCapacity
+    ) {
+    }
+
+    @Transactional(readOnly = true)
+    public List<AdminChatRoomPresetPreviewItemDto> previewPresetRooms(AdminChatRoomPresetRequestDto dto) {
+        List<PresetCandidate> candidates = resolvePresetCandidates(dto);
+        List<Member> activeMembers = memberRepository.findAllActive();
+        List<AdminChatRoomPresetPreviewItemDto> items = new ArrayList<>(candidates.size());
+        for (PresetCandidate c : candidates) {
+            boolean exists = autoJoinRuleRepository.existsActiveRuleByTarget(
+                    c.targetType(), c.targetValue(), c.targetAdmissionYear());
+            ChatRoomAutoJoinRule probe = ChatRoomAutoJoinRule.builder()
+                    .targetType(c.targetType())
+                    .targetValue(c.targetValue())
+                    .targetAdmissionYear(c.targetAdmissionYear())
+                    .autoJoinEnabled(true)
+                    .discoverable(false)
+                    .build();
+            int eligibleCount = 0;
+            for (Member m : activeMembers) {
+                if (probe.matchesMember(m)) {
+                    eligibleCount++;
+                }
+            }
+            items.add(new AdminChatRoomPresetPreviewItemDto(
+                    c.targetValue(), c.targetLabel(), c.title(), c.description(), eligibleCount, exists));
+        }
+        return items;
+    }
+
     @Transactional
     public PresetResult createPresetRooms(AdminChatRoomPresetRequestDto dto, Long adminId) {
         Member admin = memberRepository.findById(adminId)
                 .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
         ChatIdentityMode mode = dto.getIdentityMode() != null ? dto.getIdentityMode() : ChatIdentityMode.REAL_NAME;
+        boolean autoJoin = dto.getAutoJoinEnabled() == null || dto.getAutoJoinEnabled();
+        boolean discoverable = Boolean.TRUE.equals(dto.getDiscoverable());
 
+        Set<String> selectedSet = dto.getSelectedTargetValues() != null
+                ? new HashSet<>(dto.getSelectedTargetValues())
+                : null;
+
+        List<PresetCandidate> candidates = resolvePresetCandidates(dto);
         int created = 0;
         int skipped = 0;
         int totalJoined = 0;
 
-        switch (dto.getPresetType()) {
-            case FRESHMAN_YEAR -> {
-                if (dto.getAdmissionYear() == null || dto.getAdmissionYear() < 2000 || dto.getAdmissionYear() > 2100) {
-                    throw new MyException(MyErrorCode.INVALID_INPUT);
-                }
-                String year = String.valueOf(dto.getAdmissionYear());
-                if (autoJoinRuleRepository.existsActiveRuleByTarget(AutoJoinTargetType.ADMISSION_YEAR, year)) {
-                    skipped++;
-                } else {
-                    int capacity = dto.getMaxCapacity() != null ? dto.getMaxCapacity() : 3000;
-                    totalJoined += createPresetSingle(admin, year + " 신입생 톡방", year + "학번 공식 신입생 톡방이에요.",
-                            capacity, mode, AutoJoinTargetType.ADMISSION_YEAR, year);
-                    created++;
-                }
+        for (PresetCandidate c : candidates) {
+            if (selectedSet != null && !selectedSet.contains(c.targetValue())) {
+                continue;
             }
-            case ALL_COLLEGES -> {
-                int capacity = dto.getMaxCapacity() != null ? dto.getMaxCapacity() : 2000;
-                for (College college : REGULAR_COLLEGES) {
-                    if (autoJoinRuleRepository.existsActiveRuleByTarget(AutoJoinTargetType.COLLEGE, college.name())) {
-                        skipped++;
-                        continue;
-                    }
-                    totalJoined += createPresetSingle(admin, college.getCollegeName() + " 톡방",
-                            college.getCollegeName() + " 공식 소속 톡방이에요.",
-                            capacity, mode, AutoJoinTargetType.COLLEGE, college.name());
-                    created++;
-                }
+            if (autoJoinRuleRepository.existsActiveRuleByTarget(
+                    c.targetType(), c.targetValue(), c.targetAdmissionYear())) {
+                skipped++;
+                continue;
             }
-            case ALL_DEPARTMENTS -> {
-                int capacity = dto.getMaxCapacity() != null ? dto.getMaxCapacity() : 1000;
-                List<SchoolDepartment> departments = schoolDepartmentRepository.findAllByActiveTrueOrderByNameAscCodeAsc();
-                for (SchoolDepartment dept : departments) {
-                    if (autoJoinRuleRepository.existsActiveRuleByTarget(AutoJoinTargetType.SCHOOL_DEPARTMENT, dept.getCode())) {
-                        skipped++;
-                        continue;
-                    }
-                    totalJoined += createPresetSingle(admin, dept.getName() + " 톡방",
-                            dept.getName() + " 공식 소속 톡방이에요.",
-                            capacity, mode, AutoJoinTargetType.SCHOOL_DEPARTMENT, dept.getCode());
-                    created++;
-                }
-            }
+            int capacity = dto.getMaxCapacity() != null ? dto.getMaxCapacity() : c.defaultCapacity();
+            totalJoined += createPresetSingle(admin, c.title(), c.description(),
+                    capacity, mode, c.targetType(), c.targetValue(), c.targetAdmissionYear(),
+                    autoJoin, discoverable);
+            created++;
         }
 
         return new PresetResult(created, skipped, totalJoined);
     }
 
+    private List<PresetCandidate> resolvePresetCandidates(AdminChatRoomPresetRequestDto dto) {
+        String yearStr = dto.getAdmissionYear() != null ? String.valueOf(dto.getAdmissionYear()) : null;
+        if (yearStr != null && (dto.getAdmissionYear() < 2000 || dto.getAdmissionYear() > 2100)) {
+            throw new MyException(MyErrorCode.INVALID_INPUT);
+        }
+
+        List<PresetCandidate> list = new ArrayList<>();
+        switch (dto.getPresetType()) {
+            case FRESHMAN_YEAR -> {
+                if (yearStr == null) {
+                    throw new MyException(MyErrorCode.INVALID_INPUT);
+                }
+                String title = renderTemplate(dto.getTitleTemplate(), yearStr, "신입생",
+                        yearStr + " 신입생 톡방");
+                String desc = renderTemplate(dto.getDescriptionTemplate(), yearStr, "신입생",
+                        yearStr + "학번 신입생 톡방이에요.");
+                list.add(new PresetCandidate(AutoJoinTargetType.ADMISSION_YEAR, yearStr,
+                        yearStr + "학번", null, title, desc, 3000));
+            }
+            case ALL_COLLEGES -> {
+                for (College college : REGULAR_COLLEGES) {
+                    String name = college.getCollegeName();
+                    String defaultTitle = yearStr != null ? yearStr + " " + name + " 톡방" : name + " 톡방";
+                    String defaultDesc = yearStr != null
+                            ? yearStr + "학번 " + name + " 톡방이에요."
+                            : name + " 소속 톡방이에요.";
+                    list.add(new PresetCandidate(AutoJoinTargetType.COLLEGE, college.name(), name,
+                            yearStr,
+                            renderTemplate(dto.getTitleTemplate(), yearStr, name, defaultTitle),
+                            renderTemplate(dto.getDescriptionTemplate(), yearStr, name, defaultDesc),
+                            2000));
+                }
+            }
+            case ALL_DEPARTMENTS -> {
+                List<SchoolDepartment> departments = schoolDepartmentRepository.findAllByActiveTrueOrderByNameAscCodeAsc();
+                for (SchoolDepartment dept : departments) {
+                    String name = dept.getName();
+                    String defaultTitle = yearStr != null ? yearStr + " " + name + " 톡방" : name + " 톡방";
+                    String defaultDesc = yearStr != null
+                            ? yearStr + "학번 " + name + " 톡방이에요."
+                            : name + " 소속 톡방이에요.";
+                    list.add(new PresetCandidate(AutoJoinTargetType.SCHOOL_DEPARTMENT, dept.getCode(), name,
+                            yearStr,
+                            renderTemplate(dto.getTitleTemplate(), yearStr, name, defaultTitle),
+                            renderTemplate(dto.getDescriptionTemplate(), yearStr, name, defaultDesc),
+                            1000));
+                }
+            }
+        }
+        return list;
+    }
+
+    private String renderTemplate(String template, String year, String name, String fallback) {
+        if (template == null || template.isBlank()) {
+            return fallback;
+        }
+        String result = template.trim()
+                .replace("{year}", year != null ? year : "")
+                .replace("{연도}", year != null ? year : "")
+                .replace("{name}", name != null ? name : "")
+                .replace("{이름}", name != null ? name : "")
+                .replace("{학과명}", name != null ? name : "")
+                .replace("{단과대명}", name != null ? name : "");
+        return result.replaceAll("\\s{2,}", " ").trim();
+    }
+
     private int createPresetSingle(Member admin, String title, String description, int maxCapacity,
-                                   ChatIdentityMode mode, AutoJoinTargetType targetType, String targetValue) {
+                                   ChatIdentityMode mode, AutoJoinTargetType targetType, String targetValue,
+                                   String targetAdmissionYear, boolean autoJoinEnabled, boolean discoverable) {
         ChatRoom room = chatRoomRepository.save(ChatRoom.builder()
                 .title(title)
                 .description(description)
@@ -205,8 +320,9 @@ public class OfficialChatRoomService {
                 .chatRoom(room)
                 .targetType(targetType)
                 .targetValue(targetValue)
-                .autoJoinEnabled(true)
-                .discoverable(false)
+                .targetAdmissionYear(targetAdmissionYear)
+                .autoJoinEnabled(autoJoinEnabled)
+                .discoverable(discoverable)
                 .build());
 
         chatRoomMemberRepository.save(ChatRoomMember.builder()
@@ -214,7 +330,7 @@ public class OfficialChatRoomService {
                 .member(admin)
                 .build());
 
-        return syncEligibleMembers(room.getId()).addedCount();
+        return autoJoinEnabled ? syncEligibleMembers(room.getId()).addedCount() : 0;
     }
 
     /**
@@ -351,5 +467,44 @@ public class OfficialChatRoomService {
             throw new MyException(MyErrorCode.INVALID_INPUT);
         }
         return targetValue.trim();
+    }
+
+    private String normalizeTargetValueForPreview(AutoJoinTargetType targetType, String targetValue) {
+        if (targetType == AutoJoinTargetType.ALL || targetType == AutoJoinTargetType.FRESHMAN) {
+            return null;
+        }
+        if (targetValue == null || targetValue.isBlank()) {
+            return null;
+        }
+        return targetValue.trim();
+    }
+
+    private String normalizeTargetAdmissionYear(AutoJoinTargetType targetType, String targetAdmissionYear) {
+        if (targetType == AutoJoinTargetType.ADMISSION_YEAR || targetType == AutoJoinTargetType.FRESHMAN) {
+            return null;
+        }
+        if (targetAdmissionYear == null || targetAdmissionYear.isBlank()) {
+            return null;
+        }
+        String trimmed = targetAdmissionYear.trim();
+        if (!trimmed.matches("^\\d{4}$")) {
+            throw new MyException(MyErrorCode.INVALID_INPUT);
+        }
+        int year = Integer.parseInt(trimmed);
+        if (year < 2000 || year > 2100) {
+            throw new MyException(MyErrorCode.INVALID_INPUT);
+        }
+        return trimmed;
+    }
+
+    private String normalizeTargetAdmissionYearQuiet(AutoJoinTargetType targetType, String targetAdmissionYear) {
+        if (targetType == AutoJoinTargetType.ADMISSION_YEAR || targetType == AutoJoinTargetType.FRESHMAN) {
+            return null;
+        }
+        if (targetAdmissionYear == null || targetAdmissionYear.isBlank()) {
+            return null;
+        }
+        String trimmed = targetAdmissionYear.trim();
+        return trimmed.matches("^\\d{4}$") ? trimmed : null;
     }
 }

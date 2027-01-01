@@ -20,6 +20,7 @@ public record AdminOfficialChatRoomResponseDto(
         int currentParticipants,
         AutoJoinTargetType targetType,
         String targetValue,
+        String targetAdmissionYear,
         boolean autoJoinEnabled,
         boolean discoverable,
         LocalDateTime startsAt,
@@ -38,6 +39,7 @@ public record AdminOfficialChatRoomResponseDto(
                 .currentParticipants(currentParticipants)
                 .targetType(rule.getTargetType())
                 .targetValue(rule.getTargetValue())
+                .targetAdmissionYear(rule.getTargetAdmissionYear())
                 .autoJoinEnabled(rule.isAutoJoinEnabled())
                 .discoverable(rule.isDiscoverable())
                 .startsAt(rule.getStartsAt())

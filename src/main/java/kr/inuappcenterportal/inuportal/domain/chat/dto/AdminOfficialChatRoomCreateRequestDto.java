@@ -31,6 +31,8 @@ public class AdminOfficialChatRoomCreateRequestDto {
 
     private String targetValue;
 
+    private String targetAdmissionYear;
+
     private boolean autoJoinEnabled = true;
 
     private boolean discoverable = false;
