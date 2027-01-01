@@ -212,8 +212,12 @@ public class ChatRoomService {
         return assigned;
     }
 
+    private boolean isAdminMember(Member member) {
+        return member != null && member.getRoles() != null && member.getRoles().contains("ROLE_ADMIN");
+    }
+
     private String resolveDisplayName(ChatRoom chatRoom, Member member, ChatRoomMember membership) {
-        if (chatRoom.isOfficial() && member.getRoles().contains("ROLE_ADMIN")) {
+        if (chatRoom.isOfficial() && isAdminMember(member)) {
             return chatRedisService.getOrAssignAdminNickname(chatRoom.getId(), member.getId());
         }
         ChatIdentityMode mode = chatRoom.getResolvedIdentityMode();
@@ -490,6 +494,8 @@ public class ChatRoomService {
         messagingTemplate.convertAndSend("/sub/room/" + roomId + "/read", "updated");
     }
 
+    private static final String SYSTEM_SENDER_NICKNAME = "알림";
+
     public void saveAndBroadcastSystemMessage(ChatRoom chatRoom, Member actor, Long actorChatRoomMemberId, String content) {
         Long messageId = TSID.fast().toLong();
         LocalDateTime now = LocalDateTime.now();
@@ -499,7 +505,7 @@ public class ChatRoomService {
                 .chatRoom(chatRoom)
                 .sender(actor)
                 .content(content)
-                .senderNickname("알림")
+                .senderNickname(SYSTEM_SENDER_NICKNAME)
                 .imageCount(0)
                 .messageType(MessageType.TEXT)
                 .createDate(now)
@@ -510,7 +516,7 @@ public class ChatRoomService {
         ChatMessageResponseDto systemMessageDto = ChatMessageResponseDto.builder()
                 .messageId(messageId)
                 .roomId(chatRoom.getId())
-                .senderNickname("알림")
+                .senderNickname(SYSTEM_SENDER_NICKNAME)
                 .senderHash(getSenderHash(chatRoom.getId(), actor.getId()))
                 .senderChatRoomMemberId(actorChatRoomMemberId)
                 .content(content)
@@ -533,8 +539,13 @@ public class ChatRoomService {
         long totalUnread = 0;
 
         for (ChatRoomMember m : joinedRooms) {
-            totalUnread += chatMessageRepository.countByChatRoomAndIdGreaterThan(m.getChatRoom(),
-                    m.getLastReadMessageId() == null ? 0L : m.getLastReadMessageId());
+            if (m.getChatRoom().getStatus() != ChatRoomStatus.ACTIVE) {
+                continue;
+            }
+            totalUnread += chatMessageRepository.countByChatRoomAndIdGreaterThanAndSenderNicknameNot(
+                    m.getChatRoom(),
+                    m.getLastReadMessageId() == null ? 0L : m.getLastReadMessageId(),
+                    SYSTEM_SENDER_NICKNAME);
         }
 
         return new UnreadTotalCountResponseDto(totalUnread);
@@ -562,8 +573,10 @@ public class ChatRoomService {
                             .filter(msg -> !blockedMemberIds.contains(msg.getSender().getId()))
                             .findFirst();
 
-                    long unreadCount = chatMessageRepository.countByChatRoomAndIdGreaterThan(room,
-                            m.getLastReadMessageId() == null ? 0L : m.getLastReadMessageId());
+                    long unreadCount = chatMessageRepository.countByChatRoomAndIdGreaterThanAndSenderNicknameNot(
+                            room,
+                            m.getLastReadMessageId() == null ? 0L : m.getLastReadMessageId(),
+                            SYSTEM_SENDER_NICKNAME);
                     boolean pushEnabled = m.getPushEnabled() != null ? m.getPushEnabled() : true;
 
                     String title = room.getTitle();
@@ -854,6 +867,9 @@ public class ChatRoomService {
         if (target.getId().equals(memberId)) {
             throw new MyException(MyErrorCode.NOT_SELF_CHAT);
         }
+        if (sourceRoom.isOfficial() && isAdminMember(target)) {
+            throw new MyException(MyErrorCode.INVALID_OFFICIAL_CHAT_TARGET);
+        }
 
         if (blockRepository.existsByBlockerAndBlocked(requester, target) ||
                 blockRepository.existsByBlockerAndBlocked(target, requester)) {
@@ -1010,6 +1026,10 @@ public class ChatRoomService {
                     throw new MyException(MyErrorCode.CHATROOM_FULL);
                 }
                 m.rejoin();
+                if (!(chatRoom.isOfficial() && isAdminMember(member))) {
+                    String displayName = resolveDisplayName(chatRoom, member, m);
+                    saveAndBroadcastSystemMessage(chatRoom, member, m.getId(), displayName + "님이 들어왔어요.");
+                }
             }
             int memberCount = chatRoomMemberRepository.countByChatRoomAndStatus(chatRoom, ChatMemberStatus.JOINED);
             boolean isOwner = chatRoom.getCreator().getId().equals(memberId);
@@ -1031,6 +1051,10 @@ public class ChatRoomService {
                 .member(member)
                 .build();
         chatRoomMemberRepository.save(chatRoomMember);
+        if (!(chatRoom.isOfficial() && isAdminMember(member))) {
+            String displayName = resolveDisplayName(chatRoom, member, chatRoomMember);
+            saveAndBroadcastSystemMessage(chatRoom, member, chatRoomMember.getId(), displayName + "님이 들어왔어요.");
+        }
 
         boolean isOwner = chatRoom.getCreator().getId().equals(memberId);
         int finalParticipants = chatRoomMemberRepository.countByChatRoomAndStatus(chatRoom, ChatMemberStatus.JOINED);
@@ -1135,15 +1159,18 @@ public class ChatRoomService {
         return members.stream().map(m -> {
             Member member = m.getMember();
             String nickname = resolveDisplayName(chatRoom, member, m);
-            String friendAlias = isAnonymousRoom ? null : friendAliasMap.get(member.getId());
+            boolean isOfficialAdmin = chatRoom.isOfficial() && isAdminMember(member);
+            boolean hideIdentity = isAnonymousRoom || isOfficialAdmin;
+            String friendAlias = hideIdentity ? null : friendAliasMap.get(member.getId());
 
             return ChatRoomMemberResponseDto.builder()
                     .nickname(nickname)
                     .chatRoomMemberId(m.getId())
-                    .studentId(isAnonymousRoom ? null : member.getMaskedStudentId())
-                    .fireId(isAnonymousRoom ? null : member.getFireId())
+                    .studentId(hideIdentity ? null : member.resolveChatStudentId())
+                    .fireId(hideIdentity ? null : member.getFireId())
                     .isMe(member.getId().equals(memberId))
-                    .isOwner(member.getId().equals(chatRoom.getCreator().getId()))
+                    .isOwner(!chatRoom.isOfficial() && member.getId().equals(chatRoom.getCreator().getId()))
+                    .isAdmin(isOfficialAdmin)
                     .friendAlias(friendAlias)
                     .build();
         }).collect(Collectors.toList());
@@ -1272,7 +1299,7 @@ public class ChatRoomService {
                     readPtr++;
                 }
             }
-            int unread = msgId != null ? readPtr : 0;
+            int unread = (msgId != null && !SYSTEM_SENDER_NICKNAME.equals(msg.getSenderNickname())) ? readPtr : 0;
 
             String senderAlias = null;
             if (!chatRoom.isAnonymous()) {
@@ -1395,7 +1422,7 @@ public class ChatRoomService {
                     readPtr++;
                 }
             }
-            int unread = msgId != null ? readPtr : 0;
+            int unread = (msgId != null && !SYSTEM_SENDER_NICKNAME.equals(dto.getSenderNickname())) ? readPtr : 0;
             String senderAlias = null;
             if (!chatRoom.isAnonymous() && dto.getSenderChatRoomMemberId() != null) {
                 Long actualSenderMemberId = chatRoomMemberIdToMemberIdMap.get(dto.getSenderChatRoomMemberId());
@@ -1628,6 +1655,9 @@ public class ChatRoomService {
     public void delegateOwner(Long roomId, ChatRoomDelegateRequestDto requestDto, Long memberId) {
         ChatRoom chatRoom = chatRoomRepository.findById(roomId)
                 .orElseThrow(() -> new MyException(MyErrorCode.NOT_FOUND_CHATROOM));
+        if (chatRoom.isOfficial()) {
+            throw new MyException(MyErrorCode.HAS_NOT_POST_AUTHORIZATION);
+        }
         if (!chatRoom.getCreator().getId().equals(memberId)) {
             throw new MyException(MyErrorCode.NOT_CHATROOM_OWNER);
         }
@@ -1651,7 +1681,11 @@ public class ChatRoomService {
     public void kickMember(Long roomId, Long targetChatRoomMemberId, Long memberId) {
         ChatRoom chatRoom = chatRoomRepository.findById(roomId)
                 .orElseThrow(() -> new MyException(MyErrorCode.NOT_FOUND_CHATROOM));
-        if (!chatRoom.getCreator().getId().equals(memberId)) {
+        Member requester = memberRepository.findById(memberId)
+                .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
+        boolean isOwner = chatRoom.getCreator().getId().equals(memberId);
+        boolean isOfficialAdmin = chatRoom.isOfficial() && isAdminMember(requester);
+        if (!isOwner && !isOfficialAdmin) {
             throw new MyException(MyErrorCode.NOT_CHATROOM_OWNER);
         }
 
@@ -1664,6 +1698,10 @@ public class ChatRoomService {
 
         if (chatRoomMember.getMember().getId().equals(memberId)) {
             throw new MyException(MyErrorCode.INVALID_INPUT); // 자신을 강퇴할 수 없음
+        }
+
+        if (chatRoom.isOfficial() && isAdminMember(chatRoomMember.getMember())) {
+            throw new MyException(MyErrorCode.INVALID_INPUT); // 공식 채팅방 운영자는 강퇴할 수 없음
         }
 
         chatRoomMember.kick();
@@ -1703,6 +1741,8 @@ public class ChatRoomService {
 
         ChatIdentityMode identityMode = chatRoom.getResolvedIdentityMode();
         boolean isAnonymousRoom = identityMode.isAnonymous();
+        boolean isOfficialAdmin = chatRoom.isOfficial() && isAdminMember(target);
+        boolean hideIdentity = isAnonymousRoom || isOfficialAdmin;
         String nickname = resolveDisplayName(chatRoom, target, targetMember);
 
         String studentId = null;
@@ -1713,8 +1753,8 @@ public class ChatRoomService {
         String realName = null;
         String departmentName = null;
 
-        if (!isAnonymousRoom) {
-            studentId = target.getMaskedStudentId();
+        if (!hideIdentity) {
+            studentId = target.resolveChatStudentId();
             fireId = target.getFireId();
             departmentName = target.getResolvedDepartmentName();
             if (identityMode == ChatIdentityMode.REAL_NAME) {
@@ -1743,12 +1783,13 @@ public class ChatRoomService {
                 .nickname(nickname)
                 .realName(realName)
                 .fireId(fireId)
-                .department(isAnonymousRoom ? null : target.getDepartment())
+                .department(hideIdentity ? null : target.getDepartment())
                 .departmentName(departmentName)
                 .maskedStudentId(studentId)
                 .friendStatus(friendStatus)
                 .friendAlias(friendAlias)
                 .friendId(friendId)
+                .isAdmin(isOfficialAdmin)
                 .build();
     }
 

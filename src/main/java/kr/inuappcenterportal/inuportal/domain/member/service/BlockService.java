@@ -108,6 +108,11 @@ public class BlockService {
         if (blocked == null) {
             throw new MyException(MyErrorCode.USER_NOT_FOUND);
         }
+        if (targetChatMember.getChatRoom().isOfficial()
+                && blocked.getRoles() != null
+                && blocked.getRoles().contains("ROLE_ADMIN")) {
+            throw new MyException(MyErrorCode.INVALID_INPUT);
+        }
 
         blockUser(blocker, blocked);
     }
