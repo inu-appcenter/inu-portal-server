@@ -5,22 +5,22 @@
 ALTER TABLE chat_room
     ADD COLUMN identity_mode VARCHAR(20) NOT NULL DEFAULT 'NICKNAME';
 
--- 2. 기존 데이터 백필
+-- 2. 기존 데이터 백필 (실제 DB 컬럼명: isAnonymous, bit(1))
 UPDATE chat_room
 SET identity_mode = 'ANONYMOUS'
-WHERE is_anonymous = 1;
+WHERE isAnonymous = b'1';
 
 UPDATE chat_room
 SET identity_mode = 'REAL_NAME'
-WHERE type = 'PERSONAL' AND is_anonymous = 0;
+WHERE type = 'PERSONAL' AND isAnonymous = b'0';
 
 UPDATE chat_room
 SET identity_mode = 'NICKNAME'
-WHERE type = 'OPEN' AND is_anonymous = 0;
+WHERE type = 'OPEN' AND isAnonymous = b'0';
 
 -- 3. chat_room_member.anonymous_nickname 컬럼 추가
 ALTER TABLE chat_room_member
     ADD COLUMN anonymous_nickname VARCHAR(30) NULL;
 
 -- 4. 결과 확인
--- SELECT type, is_anonymous, identity_mode, COUNT(*) FROM chat_room GROUP BY type, is_anonymous, identity_mode;
+-- SELECT type, isAnonymous, identity_mode, COUNT(*) FROM chat_room GROUP BY type, isAnonymous, identity_mode;
