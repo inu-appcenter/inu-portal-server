@@ -64,6 +64,25 @@ public class ChatRedisService {
     }
 
     /**
+     * DB에 영속 저장된 익명 닉네임을 Redis 캐시에 동기화 (Redis 재시작 시 번호 충돌 방지)
+     */
+    public void cacheAnonymousNickname(Long roomId, Long memberId, String anonymousNickname) {
+        if (anonymousNickname == null || anonymousNickname.isBlank()) {
+            return;
+        }
+        String suffix = anonymousNickname.startsWith("익명")
+                ? anonymousNickname.substring("익명".length()).trim()
+                : anonymousNickname.trim();
+        if (suffix.isEmpty()) {
+            return;
+        }
+        String mapKey = String.format(ROOM_ANON_MAP_KEY_PREFIX, roomId);
+        String numbersKey = String.format(ROOM_ANON_NUMBERS_KEY_PREFIX, roomId);
+        redisTemplate.opsForSet().add(numbersKey, suffix);
+        redisTemplate.opsForHash().put(mapKey, String.valueOf(memberId), suffix);
+    }
+
+    /**
      * 익명 닉네임 복사/연동
      */
     public void copyAnonymousNickname(Long sourceRoomId, Long targetRoomId, Long memberId) {
