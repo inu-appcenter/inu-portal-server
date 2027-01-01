@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -40,6 +41,19 @@ public interface FriendRepository extends JpaRepository<Friend, Long> {
     boolean existsByRequesterAndReceiverAndStatus(Member requester, Member receiver, FriendStatus status);
 
     boolean existsByRequesterAndReceiver(Member requester, Member receiver);
+
+    @Query("""
+            select f from Friend f
+            where f.status = :status
+              and (
+                (f.requester.id = :memberId and f.receiver.id in :targetIds)
+                or
+                (f.receiver.id = :memberId and f.requester.id in :targetIds)
+              )
+            """)
+    List<Friend> findFriendshipsWithTargets(@Param("memberId") Long memberId,
+                                            @Param("targetIds") Collection<Long> targetIds,
+                                            @Param("status") FriendStatus status);
 
     @Query("""
             select case when count(f) > 0 then true else false end

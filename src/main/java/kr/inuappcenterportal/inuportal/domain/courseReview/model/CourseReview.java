@@ -198,4 +198,33 @@ public class CourseReview extends BaseTimeEntity {
     public void delete() {
         this.status = ReviewStatus.DELETED;
     }
+
+    public void reactivate(
+            CourseOffering courseOffering,
+            Integer year,
+            Integer term,
+            Integer rating,
+            GradeSatisfaction gradeSatisfaction,
+            AssignmentAmount assignmentAmount,
+            TeamProject teamProject,
+            ExamCount examCount,
+            AttendanceType attendanceType,
+            String content,
+            boolean isVerified
+    ) {
+        this.courseOffering = courseOffering;
+        this.year = year;
+        this.term = term;
+        this.rating = rating;
+        this.gradeSatisfaction = gradeSatisfaction;
+        this.assignmentAmount = assignmentAmount;
+        this.teamProject = teamProject;
+        this.examCount = examCount;
+        this.attendanceType = attendanceType;
+        this.content = content;
+        this.isVerified = isVerified;
+        this.status = ReviewStatus.ACTIVE;
+        this.likeCount = 0;
+        this.reportCount = 0;
+    }
 }

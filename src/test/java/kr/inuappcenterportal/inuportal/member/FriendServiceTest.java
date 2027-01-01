@@ -287,4 +287,102 @@ class FriendServiceTest {
         org.junit.jupiter.api.Assertions.assertEquals("midUser", result.get(1).nickname());
         org.junit.jupiter.api.Assertions.assertTrue(result.get(0).distanceMeters() <= result.get(1).distanceMeters());
     }
+
+    @Test
+    @DisplayName("targetMemberId로 실명 동명이인 중 특정 회원에게 친구 요청을 보내며 알림은 실명으로 발송된다")
+    void requestFriend_byTargetMemberId_usesRealName() {
+        Member requester = Member.builder().studentId("202400001").roles(List.of("ROLE_USER")).build();
+        requester.updateNicknameAndFire("별명갑", 1L);
+        requester.updateRealName("김철수", kr.inuappcenterportal.inuportal.domain.member.enums.RealNameSource.PORTAL_SCRAPE);
+        ReflectionTestUtils.setField(requester, "id", 1L);
+
+        Member receiver = Member.builder().studentId("202400002").roles(List.of("ROLE_USER")).build();
+        receiver.updateNicknameAndFire("별명을", 2L);
+        receiver.updateRealName("홍길동", kr.inuappcenterportal.inuportal.domain.member.enums.RealNameSource.PORTAL_SCRAPE);
+        ReflectionTestUtils.setField(receiver, "id", 2L);
+
+        FriendRequestDto dto = new FriendRequestDto();
+        ReflectionTestUtils.setField(dto, "targetMemberId", 2L);
+
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(requester));
+        when(memberRepository.findById(2L)).thenReturn(Optional.of(receiver));
+        when(friendRepository.existsByRequesterAndReceiver(requester, receiver)).thenReturn(false);
+        when(friendRepository.existsByRequesterAndReceiver(receiver, requester)).thenReturn(false);
+        when(blockRepository.existsByBlockerAndBlocked(requester, receiver)).thenReturn(false);
+        when(blockRepository.existsByBlockerAndBlocked(receiver, requester)).thenReturn(false);
+        when(friendRepository.save(any(Friend.class))).thenAnswer(inv -> {
+            Friend f = inv.getArgument(0);
+            ReflectionTestUtils.setField(f, "id", 55L);
+            return f;
+        });
+
+        friendService.requestFriend(1L, dto);
+
+        verify(fcmAsyncService).sendAsyncTrackedNotification(
+                eq(List.of(2L)),
+                eq("김철수님이 친구 요청을 보냈어요."),
+                eq("수락하고 서로의 시간표를 확인해보세요!"),
+                eq(FcmMessageType.FRIEND),
+                eq(55L),
+                eq("/chat/list?category=친구")
+        );
+    }
+
+    @Test
+    @DisplayName("targetMemberId와 nickname이 모두 비어 있으면 INVALID_INPUT 예외가 발생한다")
+    void requestFriend_emptyTarget_throwsInvalidInput() {
+        Member requester = Member.builder().studentId("202400001").roles(List.of("ROLE_USER")).build();
+        ReflectionTestUtils.setField(requester, "id", 1L);
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(requester));
+
+        FriendRequestDto dto = new FriendRequestDto();
+
+        kr.inuappcenterportal.inuportal.global.exception.ex.MyException ex =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        kr.inuappcenterportal.inuportal.global.exception.ex.MyException.class,
+                        () -> friendService.requestFriend(1L, dto)
+                );
+        org.junit.jupiter.api.Assertions.assertEquals(
+                kr.inuappcenterportal.inuportal.global.exception.ex.MyErrorCode.INVALID_INPUT,
+                ex.getErrorCode()
+        );
+    }
+
+    @Test
+    @DisplayName("닉네임 검색 및 내가 보낸 대기 요청은 수락 전 실명·학과·학번을 노출하지 않는다")
+    void searchAndSentPending_hideRealNameDepartmentStudentIdBeforeAccept() {
+        Member me = Member.builder().studentId("202400001").roles(List.of("ROLE_USER")).build();
+        ReflectionTestUtils.setField(me, "id", 1L);
+
+        Member target = Member.builder().studentId("202401111").roles(List.of("ROLE_USER")).build();
+        target.updateNicknameAndFire("불꽃닉네임", 3L);
+        target.updateRealName("홍길동", kr.inuappcenterportal.inuportal.domain.member.enums.RealNameSource.PORTAL_SCRAPE);
+        target.updateSchoolDepartment(kr.inuappcenterportal.inuportal.domain.department.model.SchoolDepartment.create("0000077", "컴퓨터공학부", 2026, "1"));
+        ReflectionTestUtils.setField(target, "id", 2L);
+
+        Friend sentPending = Friend.builder().requester(me).receiver(target).status(FriendStatus.PENDING).build();
+        ReflectionTestUtils.setField(sentPending, "id", 77L);
+
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(me));
+        when(memberRepository.findByNicknameAndDeletedAtIsNull("불꽃닉네임")).thenReturn(Optional.of(target));
+        when(blockRepository.existsByBlockerAndBlocked(me, target)).thenReturn(false);
+        when(blockRepository.existsByBlockerAndBlocked(target, me)).thenReturn(false);
+        when(friendRepository.findAllByRequesterAndStatus(me, FriendStatus.PENDING)).thenReturn(List.of(sentPending));
+
+        kr.inuappcenterportal.inuportal.domain.member.dto.FriendResponseDto searchResult =
+                friendService.searchMemberByNickname(1L, "불꽃닉네임");
+        org.junit.jupiter.api.Assertions.assertEquals("불꽃닉네임", searchResult.nickname());
+        org.junit.jupiter.api.Assertions.assertNull(searchResult.realName());
+        org.junit.jupiter.api.Assertions.assertNull(searchResult.studentId());
+        org.junit.jupiter.api.Assertions.assertNull(searchResult.department());
+        org.junit.jupiter.api.Assertions.assertEquals(3L, searchResult.fireId());
+
+        List<kr.inuappcenterportal.inuportal.domain.member.dto.FriendResponseDto> sentList =
+                friendService.getSentPendingRequests(1L);
+        org.junit.jupiter.api.Assertions.assertEquals(1, sentList.size());
+        org.junit.jupiter.api.Assertions.assertEquals("불꽃닉네임", sentList.get(0).nickname());
+        org.junit.jupiter.api.Assertions.assertNull(sentList.get(0).realName());
+        org.junit.jupiter.api.Assertions.assertNull(sentList.get(0).studentId());
+        org.junit.jupiter.api.Assertions.assertNull(sentList.get(0).department());
+    }
 }

@@ -121,7 +121,7 @@ class CourseReviewServiceTest {
         assertThat(response.getRating()).isEqualTo(5);
         assertThat(response.isVerified()).isTrue();
         assertThat(response.getWriterDisplay()).isEqualTo("23학번");
-        verify(courseReviewRepository).save(any(CourseReview.class));
+        verify(courseReviewRepository).saveAndFlush(any(CourseReview.class));
     }
 
     @Test
@@ -217,7 +217,7 @@ class CourseReviewServiceTest {
         assertThat(response.getYear()).isEqualTo(2026);
         assertThat(response.getTerm()).isEqualTo(1);
         assertThat(response.isVerified()).isTrue();
-        verify(courseReviewRepository).save(any(CourseReview.class));
+        verify(courseReviewRepository).saveAndFlush(any(CourseReview.class));
     }
 
     @Test

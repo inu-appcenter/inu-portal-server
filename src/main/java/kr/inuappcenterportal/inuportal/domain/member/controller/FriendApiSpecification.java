@@ -43,6 +43,14 @@ public interface FriendApiSpecification {
     @SecurityRequirement(name = "Auth")
     ResponseEntity<ResponseDto<Void>> acceptFriend(@PathVariable Long friendId, @Parameter(hidden = true) @AuthenticationPrincipal UserDetails userDetails);
 
+    @Operation(summary = "친구 요청 거절")
+    @SecurityRequirement(name = "Auth")
+    ResponseEntity<ResponseDto<Void>> rejectFriend(@PathVariable Long friendId, @Parameter(hidden = true) @AuthenticationPrincipal UserDetails userDetails);
+
+    @Operation(summary = "보낸 친구 요청 취소")
+    @SecurityRequirement(name = "Auth")
+    ResponseEntity<ResponseDto<Void>> cancelFriendRequest(@PathVariable Long friendId, @Parameter(hidden = true) @AuthenticationPrincipal UserDetails userDetails);
+
     @Operation(summary = "친구 삭제/요청 거절")
     @SecurityRequirement(name = "Auth")
     ResponseEntity<ResponseDto<Void>> deleteFriend(@PathVariable Long friendId, @Parameter(hidden = true) @AuthenticationPrincipal UserDetails userDetails);

@@ -16,6 +16,7 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.Objects;
 
 @Component
 @RequiredArgsConstructor
@@ -24,8 +25,13 @@ public class ReservationReader {
     private final ReservationRepository reservationRepository;
     private final MemberRepository memberRepository;
 
-    public ReservationDetail getDetail(Long reservationId) {
+    public ReservationDetail getDetail(Long reservationId, Member requester) {
         Reservation reservation = reservationRepository.findById(reservationId).orElseThrow(() -> new MyException(MyErrorCode.RESERVATION_NOT_FOUND));
+        boolean isOwner = requester != null && Objects.equals(reservation.getMemberId(), requester.getId());
+        boolean isAdmin = requester != null && requester.getRoles().contains("ROLE_ADMIN");
+        if (!isOwner && !isAdmin) {
+            throw new MyException(MyErrorCode.HAS_NOT_RESERVATION_AUTHORIZATION);
+        }
         Member member = memberRepository.findById(reservation.getMemberId()).orElseThrow(() -> new MyException(MyErrorCode.RESERVATION_NOT_FOUND));
         return ReservationDetail.from(reservation, member.getStudentId());
     }

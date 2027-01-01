@@ -1,6 +1,7 @@
 package kr.inuappcenterportal.inuportal.domain.chat.dto;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatIdentityMode;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomType;
 import lombok.Builder;
 import lombok.Getter;
@@ -14,6 +15,7 @@ public class MyChatRoomResponseDto {
     private Long roomId;
     private String title;
     private ChatRoomType type;
+    private ChatIdentityMode identityMode;
     private String lastMessage;
     private LocalDateTime lastMessageTime;
     private long unreadCount;
@@ -22,16 +24,18 @@ public class MyChatRoomResponseDto {
     private List<Long> participantProfileImageNumbers; // 참여자들의 프로필 이미지 번호 목록
     private boolean isOwner; // 내가 이 방의 방장인지 여부
     private boolean isOfficial; // 운영자 공식 메시지 여부
+    private boolean joinClosed; // 신규 참여 마감 여부
     private int currentParticipants; // 현재 참여 인원수
     private String thumbnailUrl; // 채팅방 썸네일 URL
     private String friendAlias; // 상대방이 친구일 경우 지정된 별명
     private boolean pushEnabled; // 채팅방 알림 켜짐 여부
 
     @Builder
-    public MyChatRoomResponseDto(Long roomId, String title, ChatRoomType type, String lastMessage, LocalDateTime lastMessageTime, long unreadCount, String senderName, Long senderProfileImageNumber, List<Long> participantProfileImageNumbers, boolean isOwner, boolean isOfficial, int currentParticipants, String thumbnailUrl, String friendAlias, boolean pushEnabled) {
+    public MyChatRoomResponseDto(Long roomId, String title, ChatRoomType type, ChatIdentityMode identityMode, String lastMessage, LocalDateTime lastMessageTime, long unreadCount, String senderName, Long senderProfileImageNumber, List<Long> participantProfileImageNumbers, boolean isOwner, boolean isOfficial, boolean joinClosed, int currentParticipants, String thumbnailUrl, String friendAlias, boolean pushEnabled) {
         this.roomId = roomId;
         this.title = title;
         this.type = type;
+        this.identityMode = identityMode;
         this.lastMessage = lastMessage;
         this.lastMessageTime = lastMessageTime;
         this.unreadCount = unreadCount;
@@ -40,6 +44,7 @@ public class MyChatRoomResponseDto {
         this.participantProfileImageNumbers = participantProfileImageNumbers;
         this.isOwner = isOwner;
         this.isOfficial = isOfficial;
+        this.joinClosed = joinClosed;
         this.currentParticipants = currentParticipants;
         this.thumbnailUrl = thumbnailUrl;
         this.friendAlias = friendAlias;

@@ -11,8 +11,11 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.BindingResult;
 import org.springframework.validation.FieldError;
+import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -77,6 +80,25 @@ public class MyExceptionHandler {
         log.error("중복 키 제약 위반 msg:{}", ex.getMessage());
         return ResponseEntity.status(HttpStatus.CONFLICT)
                 .body(ResponseDto.of(-1, "요청하신 내용이 기존 데이터와 충돌해 저장에 실패했습니다. 잠시 후 다시 시도해주세요."));
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ResponseDto<Integer>> handleUnexpectedException(Exception ex) throws Exception {
+        // Spring Security 인가/인증 예외는 ExceptionTranslationFilter가 403/401로 처리하도록 그대로 전파한다.
+        if (ex instanceof AccessDeniedException || ex instanceof AuthenticationException) {
+            throw ex;
+        }
+        // Spring MVC 표준 ErrorResponse 예외(404/405/415/필수 파라미터·헤더 누락/ResponseStatusException 등)는 원래 상태 코드를 유지한다.
+        if (ex instanceof ErrorResponse errorResponse) {
+            HttpStatus status = HttpStatus.resolve(errorResponse.getStatusCode().value());
+            HttpStatus resolved = status != null ? status : HttpStatus.INTERNAL_SERVER_ERROR;
+            String detail = errorResponse.getBody().getDetail();
+            String message = (detail != null && !detail.isBlank()) ? detail : resolved.getReasonPhrase();
+            return ResponseEntity.status(resolved).body(ResponseDto.of(-1, message));
+        }
+        log.error("처리되지 않은 서버 예외 발생", ex);
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(ResponseDto.of(-1, "서버 내부 오류가 발생했습니다."));
     }
 
 }

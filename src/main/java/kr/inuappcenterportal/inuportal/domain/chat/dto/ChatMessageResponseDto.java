@@ -1,6 +1,7 @@
 package kr.inuappcenterportal.inuportal.domain.chat.dto;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatMessage;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.MessageType;
 import lombok.Builder;
@@ -8,9 +9,11 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Getter
 @NoArgsConstructor
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public class ChatMessageResponseDto {
     @JsonFormat(shape = JsonFormat.Shape.STRING)
     private Long messageId;
@@ -25,10 +28,12 @@ public class ChatMessageResponseDto {
     private Long senderChatRoomMemberId;
     private MessageType messageType;
     private String extraData;
+    private ChatReplyPreviewDto replyTo;
+    private List<ChatReactionSummaryDto> reactions;
     private LocalDateTime createDate; // createdAt 대신 createDate 사용
 
     @Builder
-    public ChatMessageResponseDto(Long messageId, Long roomId, String senderNickname, String senderHash, String content, int imageCount, int unreadCount, String senderAlias, Long senderChatRoomMemberId, MessageType messageType, String extraData, LocalDateTime createDate) {
+    public ChatMessageResponseDto(Long messageId, Long roomId, String senderNickname, String senderHash, String content, int imageCount, int unreadCount, String senderAlias, Long senderChatRoomMemberId, MessageType messageType, String extraData, ChatReplyPreviewDto replyTo, List<ChatReactionSummaryDto> reactions, LocalDateTime createDate) {
         this.messageId = messageId;
         this.roomId = roomId;
         this.senderNickname = senderNickname;
@@ -40,7 +45,20 @@ public class ChatMessageResponseDto {
         this.senderChatRoomMemberId = senderChatRoomMemberId;
         this.messageType = messageType != null ? messageType : MessageType.TEXT;
         this.extraData = extraData;
+        this.replyTo = replyTo;
+        this.reactions = reactions;
         this.createDate = createDate;
+    }
+
+    public static ChatReplyPreviewDto toReplyPreview(ChatMessage message) {
+        if (message == null || message.getReplyToMessageId() == null) {
+            return null;
+        }
+        return ChatReplyPreviewDto.builder()
+                .messageId(message.getReplyToMessageId())
+                .senderNickname(message.getReplyToSenderNickname())
+                .content(message.getReplyToContent())
+                .build();
     }
 
     public static ChatMessageResponseDto of(ChatMessage chatMessage, Long senderChatRoomMemberId) {
@@ -54,6 +72,7 @@ public class ChatMessageResponseDto {
                 .imageCount(chatMessage.getImageCount())
                 .messageType(chatMessage.getMessageType())
                 .extraData(chatMessage.getExtraData())
+                .replyTo(toReplyPreview(chatMessage))
                 .createDate(chatMessage.getCreateDate()) // getCreatedAt() 대신 getCreateDate() 사용
                 .build();
     }

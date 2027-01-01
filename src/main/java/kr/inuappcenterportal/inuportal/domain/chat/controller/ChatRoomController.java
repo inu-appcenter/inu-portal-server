@@ -9,6 +9,8 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import kr.inuappcenterportal.inuportal.domain.chat.service.ChatMessageReactionService;
+import kr.inuappcenterportal.inuportal.domain.chat.service.ChatRoomNoticeService;
 import kr.inuappcenterportal.inuportal.domain.chat.service.ChatRoomService;
 import kr.inuappcenterportal.inuportal.global.dto.ResponseDto;
 import lombok.RequiredArgsConstructor;
@@ -33,6 +35,8 @@ import java.util.List;
 public class ChatRoomController {
 
     private final ChatRoomService chatRoomService;
+    private final ChatRoomNoticeService chatRoomNoticeService;
+    private final ChatMessageReactionService chatMessageReactionService;
 
     @Operation(summary = "전체 오픈채팅방 목록 조회", description = "활성화된 모든 오픈채팅방 목록을 페이징하여 조회합니다. 로그인한 경우 참여 여부가 포함됩니다.")
     @GetMapping("/open")
@@ -161,7 +165,7 @@ public class ChatRoomController {
 
     @Operation(summary = "방장 위임", description = "채팅방의 방장을 다른 멤버에게 위임합니다. 방장만 가능합니다.")
     @SecurityRequirement(name = "Auth")
-    @PatchMapping("/{roomId}/delegate")
+    @RequestMapping(value = "/{roomId}/delegate", method = {RequestMethod.PATCH, RequestMethod.POST})
     public ResponseEntity<ResponseDto<Void>> delegateOwner(
             @PathVariable Long roomId,
             @Valid @RequestBody ChatRoomDelegateRequestDto requestDto,
@@ -286,5 +290,55 @@ public class ChatRoomController {
         Long memberId = Long.parseLong(userDetails.getUsername());
         ChatRoomResponseDto chatRoom = chatRoomService.inviteFriends(roomId, requestDto, memberId);
         return ResponseEntity.ok(ResponseDto.of(chatRoom));
+    }
+
+    @Operation(summary = "채팅방 공지 등록", description = "특정 메시지를 채팅방 상단 공지로 고정합니다. 오픈채팅방은 방장·관리자만 가능합니다.")
+    @SecurityRequirement(name = "Auth")
+    @PutMapping("/{roomId}/notice")
+    public ResponseEntity<ResponseDto<ChatPinnedNoticeDto>> pinNotice(
+            @PathVariable Long roomId,
+            @Valid @RequestBody ChatRoomNoticeRequestDto requestDto,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        Long memberId = Long.parseLong(userDetails.getUsername());
+        ChatPinnedNoticeDto notice = chatRoomNoticeService.pinNotice(roomId, requestDto.getMessageId(), memberId);
+        return ResponseEntity.ok(ResponseDto.of(notice));
+    }
+
+    @Operation(summary = "채팅방 공지 해제", description = "고정된 채팅방 공지를 내립니다. 오픈채팅방은 방장·관리자만 가능합니다.")
+    @SecurityRequirement(name = "Auth")
+    @DeleteMapping("/{roomId}/notice")
+    public ResponseEntity<ResponseDto<Void>> clearNotice(
+            @PathVariable Long roomId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        Long memberId = Long.parseLong(userDetails.getUsername());
+        chatRoomNoticeService.clearNotice(roomId, memberId);
+        return ResponseEntity.ok(ResponseDto.of(null));
+    }
+
+    @Operation(summary = "채팅 메시지 이모지 리액션 토글", description = "1인당 메시지 1개에 여러 이모지를 중복 선택할 수 있으며, 같은 이모지를 다시 보내면 취소됩니다.")
+    @SecurityRequirement(name = "Auth")
+    @PostMapping("/{roomId}/messages/{messageId}/reactions")
+    public ResponseEntity<ResponseDto<List<ChatReactionSummaryDto>>> toggleReaction(
+            @PathVariable Long roomId,
+            @PathVariable Long messageId,
+            @Valid @RequestBody ChatMessageReactionRequestDto requestDto,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        Long memberId = Long.parseLong(userDetails.getUsername());
+        List<ChatReactionSummaryDto> summary = chatMessageReactionService.toggleReaction(
+                roomId, messageId, requestDto.getEmoji(), memberId);
+        return ResponseEntity.ok(ResponseDto.of(summary));
+    }
+
+    @Operation(summary = "채팅 메시지 리액션 참여자 상세 조회", description = "채팅방의 정체성 모드(익명/닉네임/실명)에 맞춰 누가 어떤 이모지 공감을 남겼는지 조회합니다.")
+    @SecurityRequirement(name = "Auth")
+    @GetMapping("/{roomId}/messages/{messageId}/reactions")
+    public ResponseEntity<ResponseDto<List<ChatMessageReactionDetailDto>>> getReactionDetails(
+            @PathVariable Long roomId,
+            @PathVariable Long messageId,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        Long memberId = Long.parseLong(userDetails.getUsername());
+        List<ChatMessageReactionDetailDto> details = chatMessageReactionService.getReactionDetails(
+                roomId, messageId, memberId);
+        return ResponseEntity.ok(ResponseDto.of(details));
     }
 }

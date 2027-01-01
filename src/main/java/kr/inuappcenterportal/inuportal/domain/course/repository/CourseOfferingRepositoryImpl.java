@@ -203,4 +203,69 @@ public class CourseOfferingRepositoryImpl implements CourseOfferingRepositoryCus
 
         return new PageImpl<>(content, pageable, total == null ? 0 : total);
     }
+
+    @Override
+    public List<CourseOffering> findOpenOfferings(
+            Long semesterId,
+            String deptCode,
+            String isuCode,
+            String isuFldCode,
+            String cnctrIsuCode,
+            Boolean hussOnly,
+            Boolean majorOnly,
+            String keyword
+    ) {
+        BooleanBuilder builder = new BooleanBuilder();
+        builder.and(courseOffering.semester.id.eq(semesterId));
+
+        if (StringUtils.hasText(deptCode)) {
+            builder.and(courseOffering.deptCode.eq(deptCode));
+        }
+
+        if (StringUtils.hasText(isuCode)) {
+            builder.and(courseOffering.isuCode.eq(isuCode));
+        }
+
+        if (StringUtils.hasText(isuFldCode)) {
+            builder.and(courseOffering.isuFldCode.eq(isuFldCode));
+        }
+
+        if (StringUtils.hasText(cnctrIsuCode)) {
+            builder.and(
+                    courseOffering.cnctrIsuCode.eq(cnctrIsuCode)
+                            .or(
+                                    courseOffering.deptCode.eq(cnctrIsuCode)
+                                            .and(
+                                                    courseOffering.deptNameRaw.contains("연계전공")
+                                                            .or(courseOffering.isuNameRaw.contains("연계전공"))
+                                            )
+                            )
+            );
+        }
+
+        if (Boolean.TRUE.equals(hussOnly)) {
+            builder.and(courseOffering.hussCourseYn.equalsIgnoreCase("Y"));
+        }
+
+        if (Boolean.TRUE.equals(majorOnly)) {
+            builder.and(courseOffering.isuNameRaw.contains("전공"));
+        }
+
+        if (StringUtils.hasText(keyword)) {
+            String trimmed = keyword.trim();
+            builder.and(
+                    courseOffering.subjectNumber.containsIgnoreCase(trimmed)
+                            .or(courseOffering.course.courseCode.containsIgnoreCase(trimmed))
+                            .or(courseOffering.course.title.containsIgnoreCase(trimmed))
+                            .or(courseOffering.course.englishTitle.containsIgnoreCase(trimmed))
+            );
+        }
+
+        return jpaQueryFactory
+                .selectFrom(courseOffering)
+                .join(courseOffering.course, course).fetchJoin()
+                .join(courseOffering.semester, semester).fetchJoin()
+                .where(builder)
+                .fetch();
+    }
 }

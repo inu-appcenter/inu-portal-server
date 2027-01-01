@@ -1,6 +1,7 @@
 package kr.inuappcenterportal.inuportal.domain.chat.domain;
 
 import jakarta.persistence.*;
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatIdentityMode;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomStatus;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomType;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
@@ -9,6 +10,8 @@ import lombok.AccessLevel;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+
+import java.time.LocalDateTime;
 
 @Entity
 @Getter
@@ -32,6 +35,10 @@ public class ChatRoom extends BaseTimeEntity {
     private boolean isAnonymous;
 
     @Enumerated(EnumType.STRING)
+    @Column(name = "identity_mode", nullable = false, length = 20)
+    private ChatIdentityMode identityMode = ChatIdentityMode.NICKNAME;
+
+    @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private ChatRoomType type;
 
@@ -42,7 +49,22 @@ public class ChatRoom extends BaseTimeEntity {
     @Column(nullable = false)
     private boolean isOfficial;
 
+    @Column(name = "join_closed", nullable = false)
+    private boolean joinClosed = false;
+
     private String thumbnailUrl;
+
+    @Column(name = "pinned_message_id")
+    private Long pinnedMessageId;
+
+    @Column(name = "pinned_message_content", length = 500)
+    private String pinnedMessageContent;
+
+    @Column(name = "pinned_message_sender", length = 50)
+    private String pinnedMessageSender;
+
+    @Column(name = "pinned_at")
+    private LocalDateTime pinnedAt;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "creator_id", nullable = false)
@@ -53,12 +75,13 @@ public class ChatRoom extends BaseTimeEntity {
     private ChatRoom sourceRoom;
 
     @Builder
-    public ChatRoom(String title, String description, int maxCapacity, boolean isAnonymous, ChatRoomType type, Member creator, boolean isOfficial, String thumbnailUrl, ChatRoom sourceRoom) {
+    public ChatRoom(String title, String description, int maxCapacity, boolean isAnonymous, ChatIdentityMode identityMode, ChatRoomType type, Member creator, boolean isOfficial, String thumbnailUrl, ChatRoom sourceRoom) {
         this.title = title;
         this.description = description;
         this.maxCapacity = maxCapacity;
-        this.isAnonymous = isAnonymous;
         this.type = type;
+        this.identityMode = resolveIdentityMode(identityMode, isAnonymous, type);
+        this.isAnonymous = this.identityMode.isAnonymous();
         this.status = ChatRoomStatus.ACTIVE;
         this.creator = creator;
         this.isOfficial = isOfficial;
@@ -66,8 +89,26 @@ public class ChatRoom extends BaseTimeEntity {
         this.sourceRoom = sourceRoom;
     }
 
+    private static ChatIdentityMode resolveIdentityMode(ChatIdentityMode identityMode, boolean isAnonymous, ChatRoomType type) {
+        if (identityMode != null) {
+            return identityMode;
+        }
+        if (isAnonymous) {
+            return ChatIdentityMode.ANONYMOUS;
+        }
+        return type == ChatRoomType.PERSONAL ? ChatIdentityMode.REAL_NAME : ChatIdentityMode.NICKNAME;
+    }
+
+    public ChatIdentityMode getResolvedIdentityMode() {
+        return resolveIdentityMode(this.identityMode, this.isAnonymous, this.type);
+    }
+
     public void close() {
         this.status = ChatRoomStatus.CLOSED;
+    }
+
+    public void updateJoinClosed(boolean joinClosed) {
+        this.joinClosed = joinClosed;
     }
 
     public void updateTitle(String title) {
@@ -83,5 +124,19 @@ public class ChatRoom extends BaseTimeEntity {
 
     public void updateCreator(Member newCreator) {
         this.creator = newCreator;
+    }
+
+    public void pinNotice(Long messageId, String content, String senderNickname, LocalDateTime pinnedAt) {
+        this.pinnedMessageId = messageId;
+        this.pinnedMessageContent = content;
+        this.pinnedMessageSender = senderNickname;
+        this.pinnedAt = pinnedAt;
+    }
+
+    public void clearNotice() {
+        this.pinnedMessageId = null;
+        this.pinnedMessageContent = null;
+        this.pinnedMessageSender = null;
+        this.pinnedAt = null;
     }
 }

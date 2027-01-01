@@ -5,12 +5,15 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatMessage;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoom;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoomMember;
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatIdentityMode;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatMemberStatus;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomStatus;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomType;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.MessageType;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.*;
+import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoomAutoJoinRule;
 import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatMessageRepository;
+import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatRoomAutoJoinRuleRepository;
 import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatRoomMemberRepository;
 import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatRoomRepository;
 import kr.inuappcenterportal.inuportal.domain.member.dto.MemberProfileResponseDto;
@@ -27,6 +30,7 @@ import kr.inuappcenterportal.inuportal.domain.image.service.ImageService;
 import io.hypersistence.tsid.TSID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.messaging.simp.SimpMessageSendingOperations;
 import org.springframework.stereotype.Service;
@@ -34,9 +38,15 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.DigestUtils;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.InvalidKeyException;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -46,19 +56,29 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class ChatRoomService {
 
+    private static final int MAX_EXTRA_DATA_LENGTH = 2000;
+    private static final String HMAC_ALGORITHM = "HmacSHA256";
+
     private final ChatRoomRepository chatRoomRepository;
     private final ChatRoomMemberRepository chatRoomMemberRepository;
     private final ChatMessageRepository chatMessageRepository;
     private final MemberRepository memberRepository;
     private final BlockRepository blockRepository;
     private final ChatRedisService chatRedisService;
-    private final ChatBatchService chatBatchService;
     private final ImageService imageService;
     private final FriendRepository friendRepository;
     private final FcmAsyncService fcmAsyncService;
     private final SimpMessageSendingOperations messagingTemplate;
     private final ObjectMapper objectMapper;
     private final InuChatAiService inuChatAiService;
+
+    @Autowired(required = false)
+    private ChatRoomAutoJoinRuleRepository chatRoomAutoJoinRuleRepository;
+
+    @Autowired(required = false)
+    private ChatMessageReactionService chatMessageReactionService;
+
+    private static final int MAX_REPLY_CONTENT_LENGTH = 100;
 
     @Value("${jwtSecret}")
     private String salt;
@@ -69,8 +89,137 @@ public class ChatRoomService {
     @Value("${imagePath}")
     private String imagePath;
 
-    public String getSenderHash(Long memberId) {
-        return DigestUtils.md5DigestAsHex((memberId + salt).getBytes());
+    public String getSenderHash(Long roomId, Long memberId) {
+        try {
+            Mac mac = Mac.getInstance(HMAC_ALGORITHM);
+            mac.init(new SecretKeySpec(salt.getBytes(StandardCharsets.UTF_8), HMAC_ALGORITHM));
+            byte[] digest = mac.doFinal((roomId + ":" + memberId).getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException | InvalidKeyException e) {
+            throw new IllegalStateException("발신자 해시 생성에 실패했습니다.", e);
+        }
+    }
+
+    private ChatRoomMember requireJoinedMember(ChatRoom chatRoom, Member member) {
+        ChatRoomMember chatRoomMember = chatRoomMemberRepository.findByChatRoomAndMember(chatRoom, member)
+                .orElseThrow(() -> new MyException(MyErrorCode.NOT_CHATROOM_MEMBER));
+        if (chatRoomMember.getStatus() != ChatMemberStatus.JOINED) {
+            throw new MyException(MyErrorCode.NOT_CHATROOM_MEMBER);
+        }
+        return chatRoomMember;
+    }
+
+    private ChatReplyPreviewDto resolveReplyPreview(ChatRoom chatRoom, Long replyToMessageId) {
+        if (replyToMessageId == null) {
+            return null;
+        }
+        Optional<ChatMessage> targetOpt = chatMessageRepository.findById(replyToMessageId);
+        if (targetOpt.isEmpty() || !targetOpt.get().getChatRoom().getId().equals(chatRoom.getId())) {
+            return null;
+        }
+        ChatMessage target = targetOpt.get();
+        String raw = target.getContent() != null ? target.getContent().trim() : "";
+        String preview;
+        if (raw.isEmpty() && target.getImageCount() > 0) {
+            preview = "사진";
+        } else if (raw.length() > MAX_REPLY_CONTENT_LENGTH) {
+            preview = raw.substring(0, MAX_REPLY_CONTENT_LENGTH);
+        } else {
+            preview = raw;
+        }
+        return ChatReplyPreviewDto.builder()
+                .messageId(target.getId())
+                .senderNickname(target.getSenderNickname())
+                .content(preview)
+                .build();
+    }
+
+    public String resolveDisplayNameForMember(ChatRoom chatRoom, Member member, ChatRoomMember membership) {
+        return resolveDisplayName(chatRoom, member, membership);
+    }
+
+    private void saveChatMessageImmediately(ChatRoom chatRoom, Member sender, Long messageId,
+                                            String content, String senderNickname, int imageCount,
+                                            MessageType messageType, String extraData, LocalDateTime now) {
+        saveChatMessageImmediately(chatRoom, sender, messageId, content, senderNickname, imageCount,
+                messageType, extraData, null, now);
+    }
+
+    private void saveChatMessageImmediately(ChatRoom chatRoom, Member sender, Long messageId,
+                                            String content, String senderNickname, int imageCount,
+                                            MessageType messageType, String extraData,
+                                            ChatReplyPreviewDto replyTo, LocalDateTime now) {
+        boolean extraDataTooLong = extraData != null && extraData.length() > MAX_EXTRA_DATA_LENGTH;
+        MessageType resolvedType = extraDataTooLong ? MessageType.TEXT
+                : (messageType != null ? messageType : MessageType.TEXT);
+        String resolvedExtraData = extraDataTooLong ? null : extraData;
+
+        ChatMessage chatMessage = ChatMessage.builder()
+                .id(messageId)
+                .chatRoom(chatRoom)
+                .sender(sender)
+                .content(content)
+                .senderNickname(senderNickname)
+                .imageCount(imageCount)
+                .messageType(resolvedType)
+                .extraData(resolvedExtraData)
+                .replyToMessageId(replyTo != null ? replyTo.getMessageId() : null)
+                .replyToSenderNickname(replyTo != null ? replyTo.getSenderNickname() : null)
+                .replyToContent(replyTo != null ? replyTo.getContent() : null)
+                .createDate(now)
+                .modifiedDate(now)
+                .build();
+        chatMessageRepository.saveAndFlush(chatMessage);
+    }
+
+    private List<Long> getSortedLastReadMessageIds(ChatRoom chatRoom) {
+        return chatRoomMemberRepository
+                .findSortedLastReadMessageIdsByChatRoomAndStatus(chatRoom, ChatMemberStatus.JOINED)
+                .stream()
+                .map(id -> id == null ? 0L : id)
+                .toList();
+    }
+
+    private Map<Long, String> buildMyFriendAliasMap(Member member) {
+        Map<Long, String> friendAliasMap = new HashMap<>();
+        List<Friend> sent = friendRepository.findAllByRequesterAndStatus(member, FriendStatus.ACCEPTED);
+        sent.forEach(f -> {
+            if (f.getRequesterAlias() != null && !f.getRequesterAlias().isBlank()) {
+                friendAliasMap.put(f.getReceiver().getId(), f.getRequesterAlias());
+            }
+        });
+        List<Friend> received = friendRepository.findAllByReceiverAndStatus(member, FriendStatus.ACCEPTED);
+        received.forEach(f -> {
+            if (f.getReceiverAlias() != null && !f.getReceiverAlias().isBlank()) {
+                friendAliasMap.put(f.getRequester().getId(), f.getReceiverAlias());
+            }
+        });
+        return friendAliasMap;
+    }
+
+    private String resolveAnonymousNickname(ChatRoom chatRoom, ChatRoomMember membership, Long memberId) {
+        if (membership != null && membership.getAnonymousNickname() != null && !membership.getAnonymousNickname().isBlank()) {
+            String persisted = membership.getAnonymousNickname();
+            chatRedisService.cacheAnonymousNickname(chatRoom.getId(), memberId, persisted);
+            return persisted;
+        }
+        String assigned = chatRedisService.getOrAssignAnonymousNickname(chatRoom.getId(), memberId);
+        if (membership != null) {
+            membership.assignAnonymousNickname(assigned);
+        }
+        return assigned;
+    }
+
+    private String resolveDisplayName(ChatRoom chatRoom, Member member, ChatRoomMember membership) {
+        if (chatRoom.isOfficial() && member.getRoles().contains("ROLE_ADMIN")) {
+            return chatRedisService.getOrAssignAdminNickname(chatRoom.getId(), member.getId());
+        }
+        ChatIdentityMode mode = chatRoom.getResolvedIdentityMode();
+        return switch (mode) {
+            case ANONYMOUS -> resolveAnonymousNickname(chatRoom, membership, member.getId());
+            case REAL_NAME -> member.getDisplayName();
+            case NICKNAME -> member.getNickname();
+        };
     }
 
     @Transactional
@@ -81,20 +230,16 @@ public class ChatRoomService {
         ChatRoom chatRoom = chatRoomRepository.findById(messageDto.getRoomId())
                 .orElseThrow(() -> new MyException(MyErrorCode.NOT_FOUND_CHATROOM));
 
-        String nickname;
-        if (chatRoom.isOfficial() && sender.getRoles().contains("ROLE_ADMIN")) {
-            nickname = chatRedisService.getOrAssignAdminNickname(messageDto.getRoomId(), memberId);
-        } else if (chatRoom.isAnonymous()) {
-            nickname = chatRedisService.getOrAssignAnonymousNickname(messageDto.getRoomId(), memberId);
-        } else {
-            nickname = sender.getNickname();
+        if (chatRoom.getStatus() == ChatRoomStatus.CLOSED) {
+            throw new MyException(MyErrorCode.CHATROOM_CLOSED);
         }
 
-        ChatRoomMember senderChatRoomMember = chatRoomMemberRepository.findByChatRoomAndMember(chatRoom, sender)
-                .orElseThrow(() -> new MyException(MyErrorCode.NOT_CHATROOM_MEMBER));
+        ChatRoomMember senderChatRoomMember = requireJoinedMember(chatRoom, sender);
+
+        String nickname = resolveDisplayName(chatRoom, sender, senderChatRoomMember);
 
         LocalDateTime now = LocalDateTime.now();
-        String senderHash = getSenderHash(memberId);
+        String senderHash = getSenderHash(chatRoom.getId(), memberId);
         Long messageId = TSID.fast().toLong();
 
         Set<String> activeUserIds = chatRedisService.getRoomUserIds(messageDto.getRoomId());
@@ -117,6 +262,11 @@ public class ChatRoomService {
             messageType = MessageType.BOT_QUESTION;
         }
 
+        ChatReplyPreviewDto replyTo = resolveReplyPreview(chatRoom, messageDto.getReplyToMessageId());
+
+        saveChatMessageImmediately(chatRoom, sender, messageId, messageDto.getContent(), nickname,
+                messageDto.getImageCount(), messageType, extraData, replyTo, now);
+
         ChatMessageResponseDto responseDto = ChatMessageResponseDto.builder()
                 .messageId(messageId)
                 .roomId(messageDto.getRoomId())
@@ -127,6 +277,7 @@ public class ChatRoomService {
                 .imageCount(messageDto.getImageCount())
                 .messageType(messageType)
                 .extraData(extraData)
+                .replyTo(replyTo)
                 .unreadCount(initialUnreadCount)
                 .createDate(now)
                 .build();
@@ -135,22 +286,9 @@ public class ChatRoomService {
 
         // 현재 방에 있는 사람들의 읽음 상태를 DB에 일괄 업데이트
         List<Long> activeMemberIds = activeUserIds.stream().map(Long::parseLong).toList();
-        chatRoomMemberRepository.updateLastReadMessageIdByRoomAndMemberIds(chatRoom, activeMemberIds, messageId);
-
-        ChatMessage chatMessage = ChatMessage.builder()
-                .id(messageId)
-                .chatRoom(chatRoom)
-                .sender(sender)
-                .content(messageDto.getContent())
-                .senderNickname(nickname)
-                .imageCount(messageDto.getImageCount())
-                .messageType(messageType)
-                .extraData(extraData)
-                .createDate(now)
-                .modifiedDate(now)
-                .build();
-
-        chatBatchService.addMessageToQueue(chatMessage);
+        if (!activeMemberIds.isEmpty()) {
+            chatRoomMemberRepository.updateLastReadMessageIdByRoomAndMemberIds(chatRoom, activeMemberIds, messageId);
+        }
 
         sendChatNotification(chatRoom, sender, nickname, messageDto.getContent());
 
@@ -182,28 +320,26 @@ public class ChatRoomService {
         ChatRoom chatRoom = chatRoomRepository.findById(roomId)
                 .orElseThrow(() -> new MyException(MyErrorCode.NOT_FOUND_CHATROOM));
 
-        String nickname;
-        if (chatRoom.isOfficial() && sender.getRoles().contains("ROLE_ADMIN")) {
-            nickname = chatRedisService.getOrAssignAdminNickname(roomId, senderId);
-        } else if (chatRoom.isAnonymous()) {
-            nickname = chatRedisService.getOrAssignAnonymousNickname(roomId, senderId);
-        } else {
-            nickname = sender.getNickname();
+        if (chatRoom.getStatus() == ChatRoomStatus.CLOSED) {
+            throw new MyException(MyErrorCode.CHATROOM_CLOSED);
         }
 
-        ChatRoomMember senderChatRoomMember = chatRoomMemberRepository.findByChatRoomAndMember(chatRoom, sender)
-                .orElseThrow(() -> new MyException(MyErrorCode.NOT_CHATROOM_MEMBER));
+        ChatRoomMember senderChatRoomMember = requireJoinedMember(chatRoom, sender);
+
+        String nickname = resolveDisplayName(chatRoom, sender, senderChatRoomMember);
 
         LocalDateTime now = LocalDateTime.now();
         Set<String> activeUserIds = chatRedisService.getRoomUserIds(roomId);
         int totalJoined = chatRoomMemberRepository.countByChatRoomAndStatus(chatRoom, ChatMemberStatus.JOINED);
         int initialUnreadCount = Math.max(0, totalJoined - activeUserIds.size());
 
+        saveChatMessageImmediately(chatRoom, sender, messageId, content, nickname, 0, messageType, extraData, now);
+
         ChatMessageResponseDto responseDto = ChatMessageResponseDto.builder()
                 .messageId(messageId)
                 .roomId(roomId)
                 .senderNickname(nickname)
-                .senderHash(getSenderHash(senderId))
+                .senderHash(getSenderHash(roomId, senderId))
                 .senderChatRoomMemberId(senderChatRoomMember.getId())
                 .content(content)
                 .imageCount(0)
@@ -216,20 +352,9 @@ public class ChatRoomService {
         broadcastAndCache(roomId, responseDto);
 
         List<Long> activeMemberIds = activeUserIds.stream().map(Long::parseLong).toList();
-        chatRoomMemberRepository.updateLastReadMessageIdByRoomAndMemberIds(chatRoom, activeMemberIds, messageId);
-
-        chatBatchService.addMessageToQueue(ChatMessage.builder()
-                .id(messageId)
-                .chatRoom(chatRoom)
-                .sender(sender)
-                .content(content)
-                .senderNickname(nickname)
-                .imageCount(0)
-                .messageType(messageType)
-                .extraData(extraData)
-                .createDate(now)
-                .modifiedDate(now)
-                .build());
+        if (!activeMemberIds.isEmpty()) {
+            chatRoomMemberRepository.updateLastReadMessageIdByRoomAndMemberIds(chatRoom, activeMemberIds, messageId);
+        }
 
         sendChatNotification(chatRoom, sender, nickname, content);
     }
@@ -251,6 +376,9 @@ public class ChatRoomService {
             answerContent = answerContent.substring(0, 3995) + "...";
         }
 
+        saveChatMessageImmediately(chatRoom, triggerUser, messageId, answerContent, "챗불이",
+                0, MessageType.BOT_ANSWER, null, now);
+
         ChatMessageResponseDto botResponseDto = ChatMessageResponseDto.builder()
                 .messageId(messageId)
                 .roomId(roomId)
@@ -267,21 +395,9 @@ public class ChatRoomService {
         broadcastAndCache(roomId, botResponseDto);
 
         List<Long> activeMemberIds = activeUserIds.stream().map(Long::parseLong).toList();
-        chatRoomMemberRepository.updateLastReadMessageIdByRoomAndMemberIds(chatRoom, activeMemberIds, messageId);
-
-        ChatMessage botChatMessage = ChatMessage.builder()
-                .id(messageId)
-                .chatRoom(chatRoom)
-                .sender(triggerUser)
-                .content(answerContent)
-                .senderNickname("챗불이")
-                .imageCount(0)
-                .messageType(MessageType.BOT_ANSWER)
-                .createDate(now)
-                .modifiedDate(now)
-                .build();
-
-        chatBatchService.addMessageToQueue(botChatMessage);
+        if (!activeMemberIds.isEmpty()) {
+            chatRoomMemberRepository.updateLastReadMessageIdByRoomAndMemberIds(chatRoom, activeMemberIds, messageId);
+        }
 
         String pushPreview = aiAnswer != null && aiAnswer.length() > 60 ? aiAnswer.substring(0, 60) + "..." : aiAnswer;
         sendChatNotification(chatRoom, triggerUser, "챗불이", pushPreview != null && !pushPreview.isBlank() ? pushPreview : "챗불이 답변이 도착했습니다.");
@@ -308,30 +424,21 @@ public class ChatRoomService {
         ChatRoom chatRoom = chatRoomRepository.findById(messageDto.getRoomId())
                 .orElseThrow(() -> new MyException(MyErrorCode.NOT_FOUND_CHATROOM));
 
-        String nickname;
-        if (chatRoom.isOfficial() && sender.getRoles().contains("ROLE_ADMIN")) {
-            nickname = chatRedisService.getOrAssignAdminNickname(chatRoom.getId(), memberId);
-        } else if (chatRoom.isAnonymous()) {
-            nickname = chatRedisService.getOrAssignAnonymousNickname(chatRoom.getId(), memberId);
-        } else {
-            nickname = sender.getNickname();
+        if (chatRoom.getStatus() == ChatRoomStatus.CLOSED) {
+            throw new MyException(MyErrorCode.CHATROOM_CLOSED);
         }
+
+        ChatRoomMember senderChatRoomMember = requireJoinedMember(chatRoom, sender);
+
+        String nickname = resolveDisplayName(chatRoom, sender, senderChatRoomMember);
 
         Long messageId = TSID.fast().toLong();
         LocalDateTime now = LocalDateTime.now();
 
-        ChatMessage chatMessage = ChatMessage.builder()
-                .id(messageId)
-                .chatRoom(chatRoom)
-                .sender(sender)
-                .content(messageDto.getContent())
-                .senderNickname(nickname)
-                .imageCount(images.size())
-                .createDate(now)
-                .modifiedDate(now)
-                .build();
+        ChatReplyPreviewDto replyTo = resolveReplyPreview(chatRoom, messageDto.getReplyToMessageId());
 
-        chatMessageRepository.save(chatMessage);
+        saveChatMessageImmediately(chatRoom, sender, messageId, messageDto.getContent(), nickname,
+                images.size(), MessageType.TEXT, null, replyTo, now);
 
         imageService.saveChatImage(chatRoom.getId(), messageId, images, chatImagePath);
 
@@ -339,10 +446,7 @@ public class ChatRoomService {
         int totalJoined = chatRoomMemberRepository.countByChatRoomAndStatus(chatRoom, ChatMemberStatus.JOINED);
         int initialUnreadCount = Math.max(0, totalJoined - activeUserIds.size());
 
-        ChatRoomMember senderChatRoomMember = chatRoomMemberRepository.findByChatRoomAndMember(chatRoom, sender)
-                .orElseThrow(() -> new MyException(MyErrorCode.NOT_CHATROOM_MEMBER));
-
-        String senderHash = getSenderHash(memberId);
+        String senderHash = getSenderHash(chatRoom.getId(), memberId);
         ChatMessageResponseDto responseDto = ChatMessageResponseDto.builder()
                 .messageId(messageId)
                 .roomId(chatRoom.getId())
@@ -351,6 +455,7 @@ public class ChatRoomService {
                 .senderChatRoomMemberId(senderChatRoomMember.getId())
                 .content(messageDto.getContent())
                 .imageCount(images.size())
+                .replyTo(replyTo)
                 .unreadCount(initialUnreadCount)
                 .createDate(now)
                 .build();
@@ -359,7 +464,9 @@ public class ChatRoomService {
 
         // 현재 방에 있는 사람들의 읽음 상태를 DB에 일괄 업데이트
         List<Long> activeMemberIds = activeUserIds.stream().map(Long::parseLong).toList();
-        chatRoomMemberRepository.updateLastReadMessageIdByRoomAndMemberIds(chatRoom, activeMemberIds, messageId);
+        if (!activeMemberIds.isEmpty()) {
+            chatRoomMemberRepository.updateLastReadMessageIdByRoomAndMemberIds(chatRoom, activeMemberIds, messageId);
+        }
 
         sendChatNotification(chatRoom, sender, nickname, images.isEmpty() ? messageDto.getContent() : "사진을 보냈습니다.");
 
@@ -377,8 +484,41 @@ public class ChatRoomService {
         }
     }
 
-    private void broadcastReadUpdate(Long roomId) {
+    public void broadcastReadUpdate(Long roomId) {
         messagingTemplate.convertAndSend("/sub/room/" + roomId + "/read", "updated");
+    }
+
+    public void saveAndBroadcastSystemMessage(ChatRoom chatRoom, Member actor, Long actorChatRoomMemberId, String content) {
+        Long messageId = TSID.fast().toLong();
+        LocalDateTime now = LocalDateTime.now();
+
+        ChatMessage chatMessage = ChatMessage.builder()
+                .id(messageId)
+                .chatRoom(chatRoom)
+                .sender(actor)
+                .content(content)
+                .senderNickname("알림")
+                .imageCount(0)
+                .messageType(MessageType.TEXT)
+                .createDate(now)
+                .modifiedDate(now)
+                .build();
+        chatMessageRepository.save(chatMessage);
+
+        ChatMessageResponseDto systemMessageDto = ChatMessageResponseDto.builder()
+                .messageId(messageId)
+                .roomId(chatRoom.getId())
+                .senderNickname("알림")
+                .senderHash(getSenderHash(chatRoom.getId(), actor.getId()))
+                .senderChatRoomMemberId(actorChatRoomMemberId)
+                .content(content)
+                .imageCount(0)
+                .messageType(MessageType.TEXT)
+                .unreadCount(0)
+                .createDate(now)
+                .build();
+
+        broadcastAndCache(chatRoom.getId(), systemMessageDto);
     }
 
     @Transactional(readOnly = true)
@@ -407,6 +547,7 @@ public class ChatRoomService {
                 ChatMemberStatus.JOINED);
         List<Long> blockedMemberIds = blockRepository.findAllByBlocker(member).stream()
                 .map(b -> b.getBlocked().getId()).collect(Collectors.toList());
+        Map<Long, String> friendAliasMap = buildMyFriendAliasMap(member);
 
         return joinedRooms.stream()
                 .filter(m -> m.getChatRoom().getStatus() == ChatRoomStatus.ACTIVE)
@@ -451,10 +592,15 @@ public class ChatRoomService {
                                 Optional<ChatRoomMember> otherMemberOpt = roomMembers.stream()
                                         .filter(orm -> !orm.getMember().getId().equals(memberId)).findFirst();
                                 if (otherMemberOpt.isPresent()) {
-                                    Member otherMember = otherMemberOpt.get().getMember();
-                                    title = otherMember.getNickname();
-                                    friendAlias = getFriendAlias(memberId, otherMember);
-                                    senderProfileImageNumber = otherMember.getFireId(); // 상대방 프로필 번호로 고정
+                                    ChatRoomMember otherRoomMember = otherMemberOpt.get();
+                                    Member otherMember = otherRoomMember.getMember();
+                                    title = resolveDisplayName(room, otherMember, otherRoomMember);
+                                    if (!room.getResolvedIdentityMode().isAnonymous()) {
+                                        friendAlias = friendAliasMap.get(otherMember.getId());
+                                        senderProfileImageNumber = otherMember.getFireId(); // 상대방 프로필 번호로 고정
+                                    } else {
+                                        senderProfileImageNumber = null;
+                                    }
                                 } else {
                                     title = "알 수 없음";
                                 }
@@ -468,10 +614,10 @@ public class ChatRoomService {
                             if (m.getCustomTitle() != null && !m.getCustomTitle().trim().isEmpty()) {
                                 title = m.getCustomTitle().trim();
                             } else if (roomMembers.size() > 2) {
-                                // 커스텀 제목이 없는 단체방의 경우 상대방 닉네임들 노출
+                                // 커스텀 제목이 없는 단체방의 경우 상대방 표시 이름들 노출
                                 title = roomMembers.stream()
                                         .filter(orm -> !orm.getMember().getId().equals(memberId))
-                                        .map(crm -> crm.getMember().getNickname())
+                                        .map(crm -> resolveDisplayName(room, crm.getMember(), crm))
                                         .collect(Collectors.joining(", "));
                             }
                         }
@@ -499,6 +645,7 @@ public class ChatRoomService {
                             .roomId(room.getId())
                             .title(title)
                             .type(room.getType())
+                            .identityMode(room.getResolvedIdentityMode())
                             .lastMessage(lastMessageContent)
                             .lastMessageTime(lastMessageTime)
                             .unreadCount(unreadCount)
@@ -507,6 +654,7 @@ public class ChatRoomService {
                             .participantProfileImageNumbers(participantProfileImageNumbers)
                             .isOwner(room.getCreator().getId().equals(memberId))
                             .isOfficial(room.isOfficial())
+                            .joinClosed(room.isJoinClosed())
                             .currentParticipants(memberCount)
                             .thumbnailUrl(room.getThumbnailUrl())
                             .friendAlias(friendAlias)
@@ -596,7 +744,7 @@ public class ChatRoomService {
                                 ChatMemberStatus.JOINED);
                         boolean isOwner = room.getCreator().getId().equals(memberId);
                         boolean pushEnabled = tm.getPushEnabled() != null ? tm.getPushEnabled() : true;
-                        return ChatRoomResponseDto.of(room, currentParticipants.intValue(), getSenderHash(memberId),
+                        return ChatRoomResponseDto.of(room, currentParticipants.intValue(), getSenderHash(room.getId(), memberId),
                                 isOwner, pushEnabled);
                     }
                 }
@@ -617,7 +765,7 @@ public class ChatRoomService {
                                 ChatMemberStatus.JOINED);
                         boolean isOwner = room.getCreator().getId().equals(memberId);
                         boolean pushEnabled = m.getPushEnabled() != null ? m.getPushEnabled() : true;
-                        return ChatRoomResponseDto.of(room, memberCount, getSenderHash(memberId),
+                        return ChatRoomResponseDto.of(room, memberCount, getSenderHash(room.getId(), memberId),
                                 isOwner, pushEnabled);
                     }
                 }
@@ -653,6 +801,7 @@ public class ChatRoomService {
                 .title(title)
                 .maxCapacity(100) // 개인톡/단톡은 넉넉하게
                 .isAnonymous(false)
+                .identityMode(ChatIdentityMode.REAL_NAME)
                 .type(ChatRoomType.PERSONAL)
                 .creator(requester)
                 .isOfficial(isOfficial)
@@ -672,7 +821,7 @@ public class ChatRoomService {
             chatRoomMemberRepository.save(chatRoomMember);
         }
 
-        return ChatRoomResponseDto.of(chatRoom, allMemberIds.size(), getSenderHash(memberId), true, true);
+        return ChatRoomResponseDto.of(chatRoom, allMemberIds.size(), getSenderHash(chatRoom.getId(), memberId), true, true);
     }
 
     @Transactional
@@ -708,16 +857,18 @@ public class ChatRoomService {
             throw new MyException(MyErrorCode.USER_NOT_FOUND);
         }
 
-        boolean isAnonymous = sourceRoom.isAnonymous();
+        ChatIdentityMode targetMode = sourceRoom.getResolvedIdentityMode();
+        boolean isAnonymous = targetMode.isAnonymous();
+        boolean isolateBySourceRoom = targetMode != ChatIdentityMode.REAL_NAME;
 
-        // 1. 기존에 개설된 동일 조건의 1대1 방이 있는지 검색
+        // 1. 기존에 개설된 동일 조건의 1대1 방이 있는지 검색 (출발 방 identityMode 유지)
         ChatRoom existingRoom = null;
         List<ChatRoomMember> myJoinedRooms = chatRoomMemberRepository.findAllByMemberAndStatus(requester, ChatMemberStatus.JOINED);
         for (ChatRoomMember m : myJoinedRooms) {
             ChatRoom room = m.getChatRoom();
             if (room.getType() == ChatRoomType.PERSONAL && !room.isOfficial()) {
-                if (room.isAnonymous() == isAnonymous) {
-                    if (!isAnonymous || (room.getSourceRoom() != null && room.getSourceRoom().getId().equals(roomId))) {
+                if (room.getResolvedIdentityMode() == targetMode) {
+                    if (!isolateBySourceRoom || (room.getSourceRoom() != null && room.getSourceRoom().getId().equals(roomId))) {
                         List<ChatRoomMember> roomMembers = chatRoomMemberRepository.findAllByChatRoomAndStatus(room, ChatMemberStatus.JOINED);
                         Set<Long> roomMemberIds = roomMembers.stream().map(cm -> cm.getMember().getId()).collect(Collectors.toSet());
                         Set<Long> bothIds = Set.of(memberId, target.getId());
@@ -734,7 +885,7 @@ public class ChatRoomService {
             boolean isOwner = existingRoom.getCreator().getId().equals(memberId);
             ChatRoomMember myMemberInNew = chatRoomMemberRepository.findByChatRoomAndMember(existingRoom, requester).orElseThrow();
             boolean pushEnabled = myMemberInNew.getPushEnabled() != null ? myMemberInNew.getPushEnabled() : true;
-            return ChatRoomResponseDto.of(existingRoom, 2, getSenderHash(memberId), isOwner, pushEnabled);
+            return ChatRoomResponseDto.of(existingRoom, 2, getSenderHash(existingRoom.getId(), memberId), isOwner, pushEnabled);
         }
 
         // 2. 신규 채팅방 생성
@@ -742,10 +893,11 @@ public class ChatRoomService {
                 .title("")
                 .maxCapacity(100)
                 .isAnonymous(isAnonymous)
+                .identityMode(targetMode)
                 .type(ChatRoomType.PERSONAL)
                 .creator(requester)
                 .isOfficial(false)
-                .sourceRoom(isAnonymous ? sourceRoom : null)
+                .sourceRoom(isolateBySourceRoom ? sourceRoom : null)
                 .build();
         chatRoomRepository.save(newRoom);
 
@@ -762,16 +914,17 @@ public class ChatRoomService {
                 .build();
         chatRoomMemberRepository.save(newTargetMember);
 
-        // 4. 익명 방일 경우, 출발지 단체방/오픈방에서 사용하던 닉네임 연동/복사
+        // 4. 익명 방일 경우, 출발지 단체방/오픈방에서 사용하던 닉네임을 DB와 Redis 양쪽에 연동/복사
         if (isAnonymous) {
-            chatRedisService.copyAnonymousNickname(roomId, newRoom.getId(), requester.getId());
-            chatRedisService.copyAnonymousNickname(roomId, newRoom.getId(), target.getId());
-
-            chatRedisService.getOrAssignAnonymousNickname(newRoom.getId(), requester.getId());
-            chatRedisService.getOrAssignAnonymousNickname(newRoom.getId(), target.getId());
+            String requesterAnon = resolveAnonymousNickname(sourceRoom, requesterInSource, requester.getId());
+            String targetAnon = resolveAnonymousNickname(sourceRoom, targetInSource, target.getId());
+            newRequesterMember.assignAnonymousNickname(requesterAnon);
+            newTargetMember.assignAnonymousNickname(targetAnon);
+            chatRedisService.cacheAnonymousNickname(newRoom.getId(), requester.getId(), requesterAnon);
+            chatRedisService.cacheAnonymousNickname(newRoom.getId(), target.getId(), targetAnon);
         }
 
-        return ChatRoomResponseDto.of(newRoom, 2, getSenderHash(memberId), true, true);
+        return ChatRoomResponseDto.of(newRoom, 2, getSenderHash(newRoom.getId(), memberId), true, true);
     }
 
     @Transactional
@@ -779,13 +932,14 @@ public class ChatRoomService {
         Member creator = memberRepository.findById(memberId)
                 .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
 
-        boolean isAnonymous = requestDto.getType() == ChatRoomType.PERSONAL ? false : requestDto.getIsAnonymous();
+        ChatIdentityMode identityMode = requestDto.resolveIdentityMode();
 
         ChatRoom chatRoom = ChatRoom.builder()
                 .title(requestDto.getTitle())
                 .description(requestDto.getDescription())
-                .maxCapacity(requestDto.getMaxCapacity())
-                .isAnonymous(isAnonymous)
+                .maxCapacity(requestDto.getResolvedMaxCapacity())
+                .isAnonymous(identityMode.isAnonymous())
+                .identityMode(identityMode)
                 .type(requestDto.getType())
                 .creator(creator)
                 .isOfficial(false)
@@ -809,12 +963,12 @@ public class ChatRoomService {
                 .build();
         chatRoomMemberRepository.save(chatRoomMember);
 
-        return ChatRoomResponseDto.of(chatRoom, 1, getSenderHash(memberId), true, true);
+        return ChatRoomResponseDto.of(chatRoom, 1, getSenderHash(chatRoom.getId(), memberId), true, true);
     }
 
     @Transactional
     public ChatRoomResponseDto joinChatRoom(Long roomId, Long memberId) {
-        ChatRoom chatRoom = chatRoomRepository.findById(roomId)
+        ChatRoom chatRoom = chatRoomRepository.findByIdForUpdate(roomId)
                 .orElseThrow(() -> new MyException(MyErrorCode.NOT_FOUND_CHATROOM));
 
         if (chatRoom.getStatus() == ChatRoomStatus.CLOSED) {
@@ -825,18 +979,43 @@ public class ChatRoomService {
                 .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
 
         Optional<ChatRoomMember> existingMember = chatRoomMemberRepository.findByChatRoomAndMember(chatRoom, member);
+        boolean isAlreadyJoined = existingMember.isPresent() && existingMember.get().getStatus() == ChatMemberStatus.JOINED;
+        boolean isAdmin = member.getRoles() != null && member.getRoles().contains("ROLE_ADMIN");
+        boolean isCreator = chatRoom.getCreator() != null && chatRoom.getCreator().getId().equals(memberId);
+
+        if (!isAlreadyJoined && !isAdmin && !isCreator && chatRoomAutoJoinRuleRepository != null) {
+            Optional<ChatRoomAutoJoinRule> ruleOpt = chatRoomAutoJoinRuleRepository.findByChatRoomId(roomId);
+            if (ruleOpt.isPresent()) {
+                ChatRoomAutoJoinRule rule = ruleOpt.get();
+                if (!rule.isDiscoverable() && !rule.matchesMember(member)) {
+                    throw new MyException(MyErrorCode.NOT_ELIGIBLE_CHATROOM_MEMBER);
+                }
+            }
+        }
+
         if (existingMember.isPresent()) {
             ChatRoomMember m = existingMember.get();
             if (m.getStatus() == ChatMemberStatus.KICKED) {
-                throw new MyException(MyErrorCode.HAS_NOT_POST_AUTHORIZATION); // 강퇴당한 경우 재입장 불가
+                throw new MyException(MyErrorCode.KICKED_CHATROOM_MEMBER); // 강퇴당한 경우 재입장 불가
             }
             if (m.getStatus() == ChatMemberStatus.LEFT) {
+                if (chatRoom.isJoinClosed()) {
+                    throw new MyException(MyErrorCode.CHATROOM_JOIN_CLOSED);
+                }
+                int currentParticipants = chatRoomMemberRepository.countByChatRoomAndStatus(chatRoom, ChatMemberStatus.JOINED);
+                if (currentParticipants >= chatRoom.getMaxCapacity()) {
+                    throw new MyException(MyErrorCode.CHATROOM_FULL);
+                }
                 m.rejoin();
             }
             int memberCount = chatRoomMemberRepository.countByChatRoomAndStatus(chatRoom, ChatMemberStatus.JOINED);
             boolean isOwner = chatRoom.getCreator().getId().equals(memberId);
             boolean pushEnabled = m.getPushEnabled() != null ? m.getPushEnabled() : true;
-            return ChatRoomResponseDto.of(chatRoom, memberCount, getSenderHash(memberId), isOwner, pushEnabled);
+            return ChatRoomResponseDto.of(chatRoom, memberCount, getSenderHash(roomId, memberId), isOwner, pushEnabled);
+        }
+
+        if (chatRoom.isJoinClosed()) {
+            throw new MyException(MyErrorCode.CHATROOM_JOIN_CLOSED);
         }
 
         int totalParticipants = chatRoomMemberRepository.countByChatRoomAndStatus(chatRoom, ChatMemberStatus.JOINED);
@@ -853,12 +1032,12 @@ public class ChatRoomService {
         boolean isOwner = chatRoom.getCreator().getId().equals(memberId);
         int finalParticipants = chatRoomMemberRepository.countByChatRoomAndStatus(chatRoom, ChatMemberStatus.JOINED);
         boolean pushEnabled = chatRoomMember.getPushEnabled() != null ? chatRoomMember.getPushEnabled() : true;
-        return ChatRoomResponseDto.of(chatRoom, finalParticipants, getSenderHash(memberId), isOwner, pushEnabled);
+        return ChatRoomResponseDto.of(chatRoom, finalParticipants, getSenderHash(roomId, memberId), isOwner, pushEnabled);
     }
 
     @Transactional
     public void leaveChatRoom(Long roomId, Long memberId) {
-        ChatRoom chatRoom = chatRoomRepository.findById(roomId)
+        ChatRoom chatRoom = chatRoomRepository.findByIdForUpdate(roomId)
                 .orElseThrow(() -> new MyException(MyErrorCode.NOT_FOUND_CHATROOM));
         Member member = memberRepository.findById(memberId)
                 .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
@@ -866,8 +1045,51 @@ public class ChatRoomService {
         ChatRoomMember chatRoomMember = chatRoomMemberRepository.findByChatRoomAndMember(chatRoom, member)
                 .orElseThrow(() -> new MyException(MyErrorCode.NOT_CHATROOM_MEMBER));
 
+        leaveMembershipAndReconcileOwner(chatRoom, chatRoomMember);
+    }
+
+    @Transactional
+    public void leaveAllJoinedRoomsForWithdrawal(Long memberId) {
+        List<ChatRoomMember> joinedMemberships = chatRoomMemberRepository
+                .findAllByMemberIdAndStatusWithRoom(memberId, ChatMemberStatus.JOINED);
+        for (ChatRoomMember membership : joinedMemberships) {
+            Long roomId = membership.getChatRoom().getId();
+            chatRoomRepository.findByIdForUpdate(roomId)
+                    .ifPresent(lockedRoom -> leaveMembershipAndReconcileOwner(lockedRoom, membership));
+        }
+    }
+
+    private void leaveMembershipAndReconcileOwner(ChatRoom chatRoom, ChatRoomMember chatRoomMember) {
+        if (chatRoomMember.getStatus() != ChatMemberStatus.JOINED) {
+            return;
+        }
+        Long roomId = chatRoom.getId();
+        Long leavingMemberId = chatRoomMember.getMember().getId();
+
         chatRoomMember.leave();
-        chatRedisService.removeUserFromRoom(roomId, memberId);
+        chatRedisService.removeAllUserSessionsFromRoom(roomId, leavingMemberId);
+
+        if (chatRoom.getType() == ChatRoomType.OPEN
+                && !chatRoom.isOfficial()
+                && chatRoom.getStatus() == ChatRoomStatus.ACTIVE) {
+            Optional<ChatRoomMember> nextOwnerOpt = chatRoomMemberRepository
+                    .findFirstByChatRoomAndStatusOrderByIdAsc(chatRoom, ChatMemberStatus.JOINED);
+            if (nextOwnerOpt.isEmpty()) {
+                chatRoom.close();
+            } else if (chatRoom.getCreator() != null && chatRoom.getCreator().getId().equals(leavingMemberId)) {
+                ChatRoomMember nextOwner = nextOwnerOpt.get();
+                chatRoom.updateCreator(nextOwner.getMember());
+                String nextOwnerName = resolveDisplayName(chatRoom, nextOwner.getMember(), nextOwner);
+                saveAndBroadcastSystemMessage(
+                        chatRoom,
+                        nextOwner.getMember(),
+                        nextOwner.getId(),
+                        "방장이 나가서 " + nextOwnerName + "님이 새 방장이 되었어요."
+                );
+            }
+        }
+
+        broadcastReadUpdate(roomId);
     }
 
     @Transactional
@@ -895,31 +1117,28 @@ public class ChatRoomService {
     public List<ChatRoomMemberResponseDto> getParticipants(Long roomId, Long memberId) {
         ChatRoom chatRoom = chatRoomRepository.findById(roomId)
                 .orElseThrow(() -> new MyException(MyErrorCode.NOT_FOUND_CHATROOM));
+        Member requester = memberRepository.findById(memberId)
+                .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
+        requireJoinedMember(chatRoom, requester);
 
         List<ChatRoomMember> members = chatRoomMemberRepository.findAllByChatRoomAndStatus(chatRoom,
                 ChatMemberStatus.JOINED);
 
+        boolean isAnonymousRoom = chatRoom.getResolvedIdentityMode().isAnonymous();
+        Map<Long, String> friendAliasMap = isAnonymousRoom
+                ? Collections.emptyMap()
+                : buildMyFriendAliasMap(requester);
+
         return members.stream().map(m -> {
             Member member = m.getMember();
-            String nickname;
-            if (chatRoom.isOfficial() && member.getRoles().contains("ROLE_ADMIN")) {
-                nickname = chatRedisService.getOrAssignAdminNickname(roomId, member.getId());
-            } else if (chatRoom.isAnonymous()) {
-                nickname = chatRedisService.getOrAssignAnonymousNickname(roomId, member.getId());
-            } else {
-                nickname = member.getNickname();
-            }
-
-            String friendAlias = null;
-            if (!chatRoom.isAnonymous()) {
-                friendAlias = getFriendAlias(memberId, member);
-            }
+            String nickname = resolveDisplayName(chatRoom, member, m);
+            String friendAlias = isAnonymousRoom ? null : friendAliasMap.get(member.getId());
 
             return ChatRoomMemberResponseDto.builder()
                     .nickname(nickname)
                     .chatRoomMemberId(m.getId())
-                    .studentId(chatRoom.isAnonymous() ? null : member.getMaskedStudentId())
-                    .fireId(chatRoom.isAnonymous() ? null : member.getFireId())
+                    .studentId(isAnonymousRoom ? null : member.getMaskedStudentId())
+                    .fireId(isAnonymousRoom ? null : member.getFireId())
                     .isMe(member.getId().equals(memberId))
                     .isOwner(member.getId().equals(chatRoom.getCreator().getId()))
                     .friendAlias(friendAlias)
@@ -934,12 +1153,13 @@ public class ChatRoomService {
         Member member = memberRepository.findById(memberId)
                 .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
 
-        ChatRoomMember chatRoomMember = chatRoomMemberRepository.findByChatRoomAndMember(chatRoom, member)
-                .orElseThrow(() -> new MyException(MyErrorCode.NOT_CHATROOM_MEMBER));
+        ChatRoomMember chatRoomMember = requireJoinedMember(chatRoom, member);
 
-        if (chatRoomMember.getStatus() == ChatMemberStatus.LEFT) {
-            throw new MyException(MyErrorCode.NOT_CHATROOM_MEMBER);
-        }
+        List<ChatRoomMember> roomMembersForMapping = chatRoomMemberRepository.findAllByChatRoom(chatRoom);
+        Map<Long, Long> chatRoomMemberIdToMemberIdMap = roomMembersForMapping.stream()
+                .collect(Collectors.toMap(ChatRoomMember::getId, rm -> rm.getMember().getId(), (e1, e2) -> e1));
+        Map<Long, Long> memberIdToChatRoomMemberIdMap = roomMembersForMapping.stream()
+                .collect(Collectors.toMap(rm -> rm.getMember().getId(), ChatRoomMember::getId, (e1, e2) -> e1));
 
         List<ChatMessageResponseDto> messages = new ArrayList<>();
         List<String> cachedMessagesJson = chatRedisService.getRecentMessages(roomId);
@@ -952,43 +1172,31 @@ public class ChatRoomService {
             }
         }
 
-        messages.sort(Comparator.comparing(ChatMessageResponseDto::getCreateDate,
-                Comparator.nullsLast(Comparator.naturalOrder())));
-
         if (messages.isEmpty()) {
             List<ChatMessage> dbMessages = chatMessageRepository.findTop50ByChatRoomOrderByCreateDateDesc(chatRoom);
             messages.addAll(dbMessages.stream()
-                    .map(this::convertToDto)
+                    .map(msg -> convertToDto(msg, memberIdToChatRoomMemberIdMap))
                     .collect(Collectors.toList()));
-            messages.sort(Comparator.comparing(ChatMessageResponseDto::getCreateDate,
-                    Comparator.nullsLast(Comparator.naturalOrder())));
         }
+
+        messages.sort(Comparator.comparing(ChatMessageResponseDto::getMessageId,
+                Comparator.nullsLast(Comparator.naturalOrder())));
 
         List<Long> blockedMemberIds = blockRepository.findAllByBlocker(member).stream()
                 .map(b -> b.getBlocked().getId()).collect(Collectors.toList());
         Set<String> blockedHashes = blockedMemberIds.stream()
-                .map(this::getSenderHash)
+                .map(blockedId -> getSenderHash(roomId, blockedId))
                 .collect(Collectors.toSet());
 
-        List<Long> readIds = chatRoomMemberRepository.findAllByChatRoomAndStatus(chatRoom, ChatMemberStatus.JOINED)
-                .stream().map(m -> m.getLastReadMessageId() == null ? 0L : m.getLastReadMessageId())
-                .collect(Collectors.toList());
+        List<Long> sortedReadIds = getSortedLastReadMessageIds(chatRoom);
 
         // 친구 별명 매핑을 위한 친구 목록 조회 (익명 방이 아닐 때만)
-        Map<Long, String> friendAliasMap = new HashMap<>();
-        if (!chatRoom.isAnonymous()) {
-            List<kr.inuappcenterportal.inuportal.domain.member.model.Friend> friends = friendRepository.findAllByRequesterAndStatus(member, kr.inuappcenterportal.inuportal.domain.member.enums.FriendStatus.ACCEPTED);
-            friends.forEach(f -> friendAliasMap.put(f.getReceiver().getId(), f.getRequesterAlias()));
-            List<kr.inuappcenterportal.inuportal.domain.member.model.Friend> reverseFriends = friendRepository.findAllByReceiverAndStatus(member, kr.inuappcenterportal.inuportal.domain.member.enums.FriendStatus.ACCEPTED);
-            reverseFriends.forEach(f -> friendAliasMap.put(f.getRequester().getId(), f.getReceiverAlias()));
-        }
+        Map<Long, String> friendAliasMap = chatRoom.isAnonymous()
+                ? Collections.emptyMap()
+                : buildMyFriendAliasMap(member);
 
-        int memberCount = chatRoomMemberRepository.countByChatRoomAndStatus(chatRoom, ChatMemberStatus.JOINED);
+        int memberCount = sortedReadIds.size();
         boolean isOwner = chatRoom.getCreator().getId().equals(memberId);
-
-        List<ChatRoomMember> roomMembersForMapping = chatRoomMemberRepository.findAllByChatRoom(chatRoom);
-        Map<Long, Long> chatRoomMemberIdToMemberIdMap = roomMembersForMapping.stream()
-                .collect(Collectors.toMap(ChatRoomMember::getId, rm -> rm.getMember().getId(), (e1, e2) -> e1));
 
         String title = chatRoom.getTitle();
         String friendAlias = null;
@@ -1004,11 +1212,12 @@ public class ChatRoomService {
                             .filter(m -> !m.getMember().getId().equals(memberId))
                             .findFirst();
                     if (otherMemberOpt.isPresent()) {
-                        Member otherMember = otherMemberOpt.get().getMember();
+                        ChatRoomMember otherRoomMember = otherMemberOpt.get();
+                        Member otherMember = otherRoomMember.getMember();
                         otherMemberId = otherMember.getId();
-                        title = otherMember.getNickname();
-                        if (!chatRoom.isAnonymous()) {
-                            friendAlias = getFriendAlias(memberId, otherMember);
+                        title = resolveDisplayName(chatRoom, otherMember, otherRoomMember);
+                        if (!chatRoom.getResolvedIdentityMode().isAnonymous()) {
+                            friendAlias = friendAliasMap.get(otherMember.getId());
                         }
                     } else {
                         title = "알 수 없음";
@@ -1016,7 +1225,7 @@ public class ChatRoomService {
                 } else if (roomParticipants.size() > 2) {
                     title = roomParticipants.stream()
                             .filter(m -> !m.getMember().getId().equals(memberId))
-                            .map(crm -> crm.getMember().getNickname())
+                            .map(crm -> resolveDisplayName(chatRoom, crm.getMember(), crm))
                             .collect(Collectors.joining(", "));
                 }
 
@@ -1034,44 +1243,65 @@ public class ChatRoomService {
 
         final String finalFriendAlias = friendAlias;
         final Long finalOtherMemberId = otherMemberId;
-        final String myHash = getSenderHash(memberId);
+        final String myHash = getSenderHash(roomId, memberId);
 
-        messages = messages.stream()
+        List<ChatMessageResponseDto> filteredMessages = messages.stream()
                 .filter(msg -> msg.getSenderHash() == null || !blockedHashes.contains(msg.getSenderHash()))
-                .map(msg -> {
-                    int unread = (int) readIds.stream().filter(lastRead -> lastRead < msg.getMessageId()).count();
-                    
-                    // 별명 매핑 로직
-                    String senderAlias = null;
-                    if (!chatRoom.isAnonymous()) {
-                        // 1. senderChatRoomMemberId가 있는 경우 (신규 메시지 또는 DB 메시지)
-                        if (msg.getSenderChatRoomMemberId() != null) {
-                            Long actualSenderMemberId = chatRoomMemberIdToMemberIdMap.get(msg.getSenderChatRoomMemberId());
-                            if (actualSenderMemberId != null) {
-                                senderAlias = friendAliasMap.get(actualSenderMemberId);
-                            }
-                        }
-                        // 2. 1:1 채팅이고 senderChatRoomMemberId가 없으나(캐시된 구형 메시지) 본인이 아닌 경우
-                        if (senderAlias == null && finalOtherMemberId != null && !myHash.equals(msg.getSenderHash())) {
-                            senderAlias = finalFriendAlias;
-                        }
-                    }
+                .toList();
 
-                    return ChatMessageResponseDto.builder()
-                            .messageId(msg.getMessageId())
-                            .roomId(msg.getRoomId())
-                            .senderNickname(msg.getSenderNickname())
-                            .senderHash(msg.getSenderHash())
-                            .senderChatRoomMemberId(msg.getSenderChatRoomMemberId())
-                            .content(msg.getContent())
-                            .imageCount(msg.getImageCount())
-                            .unreadCount(unread)
-                            .senderAlias(senderAlias)
-                            .messageType(msg.getMessageType())
-                            .extraData(msg.getExtraData())
-                            .createDate(msg.getCreateDate())
-                            .build();
-                }).collect(Collectors.toList());
+        // 투 포인터로 unreadCount 일괄 계산 (O(M + N))
+        // filteredMessages와 sortedReadIds 모두 오름차순 정렬 상태
+        List<ChatMessageResponseDto> enrichedMessages = new ArrayList<>(filteredMessages.size());
+        int readPtr = 0;
+        List<Long> messageIds = filteredMessages.stream()
+                .map(ChatMessageResponseDto::getMessageId)
+                .filter(Objects::nonNull)
+                .toList();
+        Map<Long, List<ChatReactionSummaryDto>> reactionsMap = chatMessageReactionService != null
+                ? chatMessageReactionService.buildReactionSummaryMap(messageIds, memberId)
+                : Collections.emptyMap();
+
+        int totalReaders = sortedReadIds.size();
+        for (ChatMessageResponseDto msg : filteredMessages) {
+            Long msgId = msg.getMessageId();
+            if (msgId != null) {
+                while (readPtr < totalReaders && sortedReadIds.get(readPtr) < msgId) {
+                    readPtr++;
+                }
+            }
+            int unread = msgId != null ? readPtr : 0;
+
+            String senderAlias = null;
+            if (!chatRoom.isAnonymous()) {
+                if (msg.getSenderChatRoomMemberId() != null) {
+                    Long actualSenderMemberId = chatRoomMemberIdToMemberIdMap.get(msg.getSenderChatRoomMemberId());
+                    if (actualSenderMemberId != null) {
+                        senderAlias = friendAliasMap.get(actualSenderMemberId);
+                    }
+                }
+                if (senderAlias == null && finalOtherMemberId != null && !myHash.equals(msg.getSenderHash())) {
+                    senderAlias = finalFriendAlias;
+                }
+            }
+
+            enrichedMessages.add(ChatMessageResponseDto.builder()
+                    .messageId(msg.getMessageId())
+                    .roomId(msg.getRoomId())
+                    .senderNickname(msg.getSenderNickname())
+                    .senderHash(msg.getSenderHash())
+                    .senderChatRoomMemberId(msg.getSenderChatRoomMemberId())
+                    .content(msg.getContent())
+                    .imageCount(msg.getImageCount())
+                    .unreadCount(unread)
+                    .senderAlias(senderAlias)
+                    .messageType(msg.getMessageType())
+                    .extraData(msg.getExtraData())
+                    .replyTo(msg.getReplyTo())
+                    .reactions(msgId != null ? reactionsMap.getOrDefault(msgId, Collections.emptyList()) : Collections.emptyList())
+                    .createDate(msg.getCreateDate())
+                    .build());
+        }
+        messages = enrichedMessages;
 
         if (!messages.isEmpty()) {
             Long lastMessageId = messages.get(messages.size() - 1).getMessageId();
@@ -1085,8 +1315,11 @@ public class ChatRoomService {
         return ChatRoomResponseDto.builder()
                 .id(chatRoom.getId())
                 .title(title)
+                .description(chatRoom.getDescription())
+                .thumbnailUrl(chatRoom.getThumbnailUrl())
                 .maxCapacity(chatRoom.getMaxCapacity())
-                .isAnonymous(chatRoom.isAnonymous())
+                .isAnonymous(chatRoom.getResolvedIdentityMode().isAnonymous())
+                .identityMode(chatRoom.getResolvedIdentityMode())
                 .type(chatRoom.getType())
                 .status(chatRoom.getStatus())
                 .currentParticipants(memberCount)
@@ -1094,8 +1327,10 @@ public class ChatRoomService {
                 .myHash(myHash)
                 .isOwner(isOwner)
                 .isOfficial(chatRoom.isOfficial())
+                .joinClosed(chatRoom.isJoinClosed())
                 .pushEnabled(chatRoomMember.getPushEnabled() != null ? chatRoomMember.getPushEnabled() : true)
                 .friendAlias(friendAlias)
+                .pinnedNotice(ChatPinnedNoticeDto.from(chatRoom))
                 .messages(messages)
                 .build();
     }
@@ -1107,64 +1342,81 @@ public class ChatRoomService {
         Member member = memberRepository.findById(memberId)
                 .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
 
-        if (!chatRoomMemberRepository.existsByChatRoomAndMember(chatRoom, member)) {
-            throw new MyException(MyErrorCode.NOT_CHATROOM_MEMBER);
-        }
+        requireJoinedMember(chatRoom, member);
 
         List<ChatMessage> olderMessages = chatMessageRepository.findTop50ByChatRoomAndIdLessThanOrderByIdDesc(chatRoom,
                 lastId);
-        List<Long> readIds = chatRoomMemberRepository.findAllByChatRoomAndStatus(chatRoom, ChatMemberStatus.JOINED)
-                .stream().map(m -> m.getLastReadMessageId() == null ? 0L : m.getLastReadMessageId())
-                .collect(Collectors.toList());
+        List<Long> sortedReadIds = getSortedLastReadMessageIds(chatRoom);
 
         List<Long> blockedMemberIds = blockRepository.findAllByBlocker(member).stream()
                 .map(b -> b.getBlocked().getId()).collect(Collectors.toList());
         Set<String> blockedHashes = blockedMemberIds.stream()
-                .map(this::getSenderHash)
+                .map(blockedId -> getSenderHash(roomId, blockedId))
                 .collect(Collectors.toSet());
 
         // 친구 별명 매핑을 위한 친구 목록 조회 (익명 방이 아닐 때만)
-        Map<Long, String> friendAliasMap = new HashMap<>();
-        if (!chatRoom.isAnonymous()) {
-            List<kr.inuappcenterportal.inuportal.domain.member.model.Friend> friends = friendRepository.findAllByRequesterAndStatus(member, kr.inuappcenterportal.inuportal.domain.member.enums.FriendStatus.ACCEPTED);
-            friends.forEach(f -> friendAliasMap.put(f.getReceiver().getId(), f.getRequesterAlias()));
-            List<kr.inuappcenterportal.inuportal.domain.member.model.Friend> reverseFriends = friendRepository.findAllByReceiverAndStatus(member, kr.inuappcenterportal.inuportal.domain.member.enums.FriendStatus.ACCEPTED);
-            reverseFriends.forEach(f -> friendAliasMap.put(f.getRequester().getId(), f.getReceiverAlias()));
-        }
+        Map<Long, String> friendAliasMap = chatRoom.isAnonymous()
+                ? Collections.emptyMap()
+                : buildMyFriendAliasMap(member);
 
         List<ChatRoomMember> roomMembersForMapping = chatRoomMemberRepository.findAllByChatRoom(chatRoom);
         Map<Long, Long> chatRoomMemberIdToMemberIdMap = roomMembersForMapping.stream()
                 .collect(Collectors.toMap(ChatRoomMember::getId, rm -> rm.getMember().getId(), (e1, e2) -> e1));
+        Map<Long, Long> memberIdToChatRoomMemberIdMap = roomMembersForMapping.stream()
+                .collect(Collectors.toMap(rm -> rm.getMember().getId(), ChatRoomMember::getId, (e1, e2) -> e1));
 
-        return olderMessages.stream()
-                .map(this::convertToDto)
+        List<ChatMessageResponseDto> sortedDtos = olderMessages.stream()
+                .map(msg -> convertToDto(msg, memberIdToChatRoomMemberIdMap))
                 .filter(dto -> dto.getSenderHash() == null || !blockedHashes.contains(dto.getSenderHash()))
-                .map(dto -> {
-                    int unread = (int) readIds.stream().filter(lastRead -> lastRead < dto.getMessageId()).count();
-                    String senderAlias = null;
-                    if (dto.getSenderChatRoomMemberId() != null) {
-                        Long actualSenderMemberId = chatRoomMemberIdToMemberIdMap.get(dto.getSenderChatRoomMemberId());
-                        if (actualSenderMemberId != null) {
-                            senderAlias = friendAliasMap.get(actualSenderMemberId);
-                        }
-                    }
-                    return ChatMessageResponseDto.builder()
-                            .messageId(dto.getMessageId())
-                            .roomId(dto.getRoomId())
-                            .senderNickname(dto.getSenderNickname())
-                            .senderHash(dto.getSenderHash())
-                            .senderChatRoomMemberId(dto.getSenderChatRoomMemberId())
-                            .content(dto.getContent())
-                            .imageCount(dto.getImageCount())
-                            .unreadCount(unread)
-                            .senderAlias(senderAlias)
-                            .messageType(dto.getMessageType())
-                            .extraData(dto.getExtraData())
-                            .createDate(dto.getCreateDate())
-                            .build();
-                })
-                .sorted(Comparator.comparing(ChatMessageResponseDto::getCreateDate))
-                .collect(Collectors.toList());
+                .sorted(Comparator.comparing(ChatMessageResponseDto::getMessageId,
+                        Comparator.nullsLast(Comparator.naturalOrder())))
+                .toList();
+
+        List<Long> olderMsgIds = sortedDtos.stream()
+                .map(ChatMessageResponseDto::getMessageId)
+                .filter(Objects::nonNull)
+                .toList();
+        Map<Long, List<ChatReactionSummaryDto>> olderReactionsMap = chatMessageReactionService != null
+                ? chatMessageReactionService.buildReactionSummaryMap(olderMsgIds, memberId)
+                : Collections.emptyMap();
+
+        // 투 포인터로 unreadCount 일괄 계산 (O(M + N))
+        List<ChatMessageResponseDto> result = new ArrayList<>(sortedDtos.size());
+        int readPtr = 0;
+        int totalReaders = sortedReadIds.size();
+        for (ChatMessageResponseDto dto : sortedDtos) {
+            Long msgId = dto.getMessageId();
+            if (msgId != null) {
+                while (readPtr < totalReaders && sortedReadIds.get(readPtr) < msgId) {
+                    readPtr++;
+                }
+            }
+            int unread = msgId != null ? readPtr : 0;
+            String senderAlias = null;
+            if (!chatRoom.isAnonymous() && dto.getSenderChatRoomMemberId() != null) {
+                Long actualSenderMemberId = chatRoomMemberIdToMemberIdMap.get(dto.getSenderChatRoomMemberId());
+                if (actualSenderMemberId != null) {
+                    senderAlias = friendAliasMap.get(actualSenderMemberId);
+                }
+            }
+            result.add(ChatMessageResponseDto.builder()
+                    .messageId(dto.getMessageId())
+                    .roomId(dto.getRoomId())
+                    .senderNickname(dto.getSenderNickname())
+                    .senderHash(dto.getSenderHash())
+                    .senderChatRoomMemberId(dto.getSenderChatRoomMemberId())
+                    .content(dto.getContent())
+                    .imageCount(dto.getImageCount())
+                    .unreadCount(unread)
+                    .senderAlias(senderAlias)
+                    .messageType(dto.getMessageType())
+                    .extraData(dto.getExtraData())
+                    .replyTo(dto.getReplyTo())
+                    .reactions(msgId != null ? olderReactionsMap.getOrDefault(msgId, Collections.emptyList()) : Collections.emptyList())
+                    .createDate(dto.getCreateDate())
+                    .build());
+        }
+        return result;
     }
 
     @Transactional(readOnly = true)
@@ -1176,7 +1428,7 @@ public class ChatRoomService {
             throw new MyException(MyErrorCode.HAS_NOT_POST_AUTHORIZATION); // 오픈채팅이 아니면 접근 불가
         }
 
-        List<ChatMessage> messages = chatMessageRepository.findTop50ByChatRoomOrderByCreateDateDesc(chatRoom);
+        List<ChatMessage> messages = chatMessageRepository.findTop2ByChatRoomOrderByCreateDateDesc(chatRoom);
         return messages.stream()
                 .map(PublicChatMessageResponseDto::from)
                 .collect(Collectors.toList());
@@ -1213,30 +1465,43 @@ public class ChatRoomService {
 
     @Transactional
     public void enterChatRoom(Long roomId, Long memberId) {
+        enterChatRoom(roomId, memberId, null);
+    }
+
+    @Transactional
+    public void enterChatRoom(Long roomId, Long memberId, String sessionId) {
         ChatRoom chatRoom = chatRoomRepository.findById(roomId)
                 .orElseThrow(() -> new MyException(MyErrorCode.NOT_FOUND_CHATROOM));
         Member member = memberRepository.findById(memberId)
                 .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
 
-        // 1. Redis에 접속 정보 추가
-        chatRedisService.addUserToRoom(roomId, memberId);
+        // 1. JOINED 멤버인지 먼저 검증 (검증 실패 시 Redis 접속자 목록에 등록되지 않도록 함)
+        ChatRoomMember chatRoomMember = requireJoinedMember(chatRoom, member);
 
-        // 2. 안 읽은 메시지 읽음 처리 (마지막 메시지 ID로 갱신)
-        ChatRoomMember chatRoomMember = chatRoomMemberRepository.findByChatRoomAndMember(chatRoom, member)
-                .orElseThrow(() -> new MyException(MyErrorCode.NOT_CHATROOM_MEMBER));
+        // 2. Redis에 활성 세션 추가
+        chatRedisService.addUserSessionToRoom(roomId, memberId, sessionId);
 
+        // 3. 안 읽은 메시지 읽음 처리 (마지막 메시지 ID로 갱신)
         chatMessageRepository.findTopByChatRoomOrderByCreateDateDesc(chatRoom).ifPresent(lastMsg -> {
             chatRoomMember.updateLastReadMessageId(lastMsg.getId());
         });
 
-        // 3. 다른 참여자들에게 '상태 업데이트(읽음)' 신호 전송
-        messagingTemplate.convertAndSend("/sub/room/" + roomId, "updated");
+        // 4. 다른 참여자들에게 '상태 업데이트(읽음)' 신호 전송
+        broadcastReadUpdate(roomId);
     }
 
     @Transactional
     public void exitChatRoom(Long roomId, Long memberId) {
-        // Redis에서 접속 정보 제거
-        chatRedisService.removeUserFromRoom(roomId, memberId);
+        exitChatRoom(roomId, memberId, null);
+    }
+
+    @Transactional
+    public void exitChatRoom(Long roomId, Long memberId, String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            chatRedisService.removeAllUserSessionsFromRoom(roomId, memberId);
+            return;
+        }
+        chatRedisService.removeUserSessionFromRoom(roomId, memberId, sessionId);
     }
 
     @Transactional(readOnly = true)
@@ -1244,30 +1509,77 @@ public class ChatRoomService {
         Page<ChatRoom> chatRooms = chatRoomRepository.findOpenChatRooms(search, pageable);
 
         Set<Long> joinedRoomIds = new HashSet<>();
+        List<ChatRoom> eligibleHiddenOfficials = new ArrayList<>();
         if (memberId != null) {
             Member member = memberRepository.findById(memberId)
                     .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
             joinedRoomIds = chatRoomMemberRepository.findAllByMemberAndStatus(member, ChatMemberStatus.JOINED)
                     .stream().map(cm -> cm.getChatRoom().getId()).collect(Collectors.toSet());
+
+            if (pageable.getPageNumber() == 0 && chatRoomAutoJoinRuleRepository != null) {
+                Set<Long> kickedRoomIds = chatRoomMemberRepository.findAllByMemberAndStatus(member, ChatMemberStatus.KICKED)
+                        .stream().map(cm -> cm.getChatRoom().getId()).collect(Collectors.toSet());
+                String normalizedSearch = search != null ? search.trim().toLowerCase() : "";
+                List<ChatRoomAutoJoinRule> hiddenRules = chatRoomAutoJoinRuleRepository.findAllHiddenActiveRulesWithChatRoom();
+                for (ChatRoomAutoJoinRule rule : hiddenRules) {
+                    ChatRoom room = rule.getChatRoom();
+                    if (room == null || room.getStatus() != ChatRoomStatus.ACTIVE || room.isJoinClosed()) {
+                        continue;
+                    }
+                    if (joinedRoomIds.contains(room.getId()) || kickedRoomIds.contains(room.getId())) {
+                        continue;
+                    }
+                    if (!rule.matchesMember(member)) {
+                        continue;
+                    }
+                    if (!normalizedSearch.isEmpty()
+                            && (room.getTitle() == null || !room.getTitle().toLowerCase().contains(normalizedSearch))) {
+                        continue;
+                    }
+                    eligibleHiddenOfficials.add(room);
+                }
+                eligibleHiddenOfficials.sort(Comparator.comparing(
+                        ChatRoom::getCreateDate, Comparator.nullsLast(Comparator.reverseOrder())));
+            }
+        }
+
+        List<ChatRoom> combinedRooms = new ArrayList<>(eligibleHiddenOfficials.size() + chatRooms.getContent().size());
+        Set<Long> seenRoomIds = new HashSet<>();
+        for (ChatRoom room : eligibleHiddenOfficials) {
+            if (seenRoomIds.add(room.getId())) {
+                combinedRooms.add(room);
+            }
+        }
+        int prependedCount = combinedRooms.size();
+        for (ChatRoom room : chatRooms.getContent()) {
+            if (seenRoomIds.add(room.getId())) {
+                combinedRooms.add(room);
+            }
         }
 
         final Set<Long> finalJoinedRoomIds = joinedRoomIds;
-        return chatRooms.map(room -> {
-            int participantCount = chatRoomMemberRepository.countByChatRoomAndStatus(room, ChatMemberStatus.JOINED);
-            String ownerNickname = getDisplayNickname(room, room.getCreator());
+        List<Long> roomIds = combinedRooms.stream().map(ChatRoom::getId).toList();
+        Map<Long, Integer> participantCountMap = new HashMap<>();
+        if (!roomIds.isEmpty()) {
+            chatRoomMemberRepository.countParticipantsByRoomIds(roomIds, ChatMemberStatus.JOINED)
+                    .forEach(row -> participantCountMap.put((Long) row[0], ((Number) row[1]).intValue()));
+        }
+
+        List<OpenChatRoomResponseDto> dtos = combinedRooms.stream().map(room -> {
+            int participantCount = participantCountMap.getOrDefault(room.getId(), 0);
+            String ownerNickname = (memberId == null && room.getResolvedIdentityMode() == ChatIdentityMode.REAL_NAME)
+                    ? "인천대 학생"
+                    : getDisplayNickname(room, room.getCreator());
             boolean isJoined = finalJoinedRoomIds.contains(room.getId());
             return OpenChatRoomResponseDto.of(room, participantCount, ownerNickname, isJoined);
-        });
+        }).toList();
+
+        return new PageImpl<>(dtos, pageable, chatRooms.getTotalElements() + prependedCount);
     }
 
     private String getDisplayNickname(ChatRoom chatRoom, Member member) {
-        if (chatRoom.isOfficial() && member.getRoles().contains("ROLE_ADMIN")) {
-            return chatRedisService.getOrAssignAdminNickname(chatRoom.getId(), member.getId());
-        } else if (chatRoom.isAnonymous()) {
-            return chatRedisService.getOrAssignAnonymousNickname(chatRoom.getId(), member.getId());
-        } else {
-            return member.getNickname();
-        }
+        ChatRoomMember membership = chatRoomMemberRepository.findByChatRoomAndMember(chatRoom, member).orElse(null);
+        return resolveDisplayName(chatRoom, member, membership);
     }
 
     @Transactional
@@ -1282,11 +1594,16 @@ public class ChatRoomService {
         }
 
         int currentParticipants = chatRoomMemberRepository.countByChatRoomAndStatus(chatRoom, ChatMemberStatus.JOINED);
-        if (requestDto.getMaxCapacity() < currentParticipants) {
+        int resolvedMaxCapacity = requestDto.getMaxCapacity() != null
+                ? requestDto.getMaxCapacity()
+                : chatRoom.getMaxCapacity();
+        if (resolvedMaxCapacity < currentParticipants) {
             throw new MyException(MyErrorCode.INVALID_INPUT); // 현재 인원보다 적게 설정 불가
         }
 
-        String thumbnailUrl = requestDto.getThumbnailUrl();
+        String thumbnailUrl = requestDto.getThumbnailUrl() != null
+                ? requestDto.getThumbnailUrl()
+                : chatRoom.getThumbnailUrl();
         if (thumbnail != null && !thumbnail.isEmpty()) {
             try {
                 thumbnailUrl = imageService.saveChatRoomThumbnail(roomId, thumbnail, imagePath);
@@ -1296,8 +1613,11 @@ public class ChatRoomService {
             }
         }
 
-        chatRoom.updateInfo(requestDto.getTitle(), requestDto.getDescription(), thumbnailUrl,
-                requestDto.getMaxCapacity());
+        chatRoom.updateInfo(requestDto.getTitle(), requestDto.getDescription(), thumbnailUrl, resolvedMaxCapacity);
+        if (requestDto.getJoinClosed() != null) {
+            chatRoom.updateJoinClosed(requestDto.getJoinClosed());
+        }
+        broadcastReadUpdate(roomId);
     }
 
     @Transactional
@@ -1320,6 +1640,7 @@ public class ChatRoomService {
         }
 
         chatRoom.updateCreator(newOwnerMember.getMember());
+        broadcastReadUpdate(roomId);
     }
 
     @Transactional
@@ -1342,8 +1663,8 @@ public class ChatRoomService {
         }
 
         chatRoomMember.kick();
-        chatRedisService.removeUserFromRoom(roomId, chatRoomMember.getMember().getId());
-        messagingTemplate.convertAndSend("/sub/room/" + roomId, "updated");
+        chatRedisService.removeAllUserSessionsFromRoom(roomId, chatRoomMember.getMember().getId());
+        broadcastReadUpdate(roomId);
     }
 
     @Transactional(readOnly = true)
@@ -1376,24 +1697,25 @@ public class ChatRoomService {
             throw new MyException(MyErrorCode.USER_NOT_FOUND);
         }
 
-        String nickname;
-        if (chatRoom.isOfficial() && target.getRoles().contains("ROLE_ADMIN")) {
-            nickname = chatRedisService.getOrAssignAdminNickname(roomId, target.getId());
-        } else if (chatRoom.isAnonymous()) {
-            nickname = chatRedisService.getOrAssignAnonymousNickname(roomId, target.getId());
-        } else {
-            nickname = target.getNickname();
-        }
+        ChatIdentityMode identityMode = chatRoom.getResolvedIdentityMode();
+        boolean isAnonymousRoom = identityMode.isAnonymous();
+        String nickname = resolveDisplayName(chatRoom, target, targetMember);
 
         String studentId = null;
         Long fireId = null;
         String friendStatus = "NONE";
         Long friendId = null;
         String friendAlias = null;
+        String realName = null;
+        String departmentName = null;
 
-        if (!chatRoom.isAnonymous()) {
+        if (!isAnonymousRoom) {
             studentId = target.getMaskedStudentId();
             fireId = target.getFireId();
+            departmentName = target.getResolvedDepartmentName();
+            if (identityMode == ChatIdentityMode.REAL_NAME) {
+                realName = target.getDisplayName();
+            }
 
             Optional<Friend> friendOpt = friendRepository.findByRequesterAndReceiver(requester, target);
             if (friendOpt.isPresent()) {
@@ -1415,8 +1737,10 @@ public class ChatRoomService {
         return MemberProfileResponseDto.builder()
                 .memberId(null)
                 .nickname(nickname)
+                .realName(realName)
                 .fireId(fireId)
-                .department(chatRoom.isAnonymous() ? null : target.getDepartment())
+                .department(isAnonymousRoom ? null : target.getDepartment())
+                .departmentName(departmentName)
                 .maskedStudentId(studentId)
                 .friendStatus(friendStatus)
                 .friendAlias(friendAlias)
@@ -1444,27 +1768,38 @@ public class ChatRoomService {
 
 
         // 3. 커스텀 닉네임(친구 별칭) 적용 및 무음 알림 여부에 따른 분할 그룹 구성
+        //    개인 비익명/비공식 방에서만 대상 멤버 전체에 대해 친구 관계를 1회 일괄 조회 (N+1 제거)
+        Map<Long, String> aliasByRecipientId = Collections.emptyMap();
+        if (room.getType() == ChatRoomType.PERSONAL && !room.isAnonymous() && !room.isOfficial()) {
+            List<Long> recipientIds = eligibleMembers.stream()
+                    .map(m -> m.getMember().getId())
+                    .toList();
+            List<Friend> friendships = friendRepository.findFriendshipsWithTargets(
+                    sender.getId(), recipientIds, FriendStatus.ACCEPTED);
+            Map<Long, String> tempAliasMap = new HashMap<>();
+            for (Friend f : friendships) {
+                if (f.getReceiver().getId().equals(sender.getId())) {
+                    if (f.getRequesterAlias() != null && !f.getRequesterAlias().trim().isEmpty()) {
+                        tempAliasMap.put(f.getRequester().getId(), f.getRequesterAlias());
+                    }
+                } else if (f.getRequester().getId().equals(sender.getId())) {
+                    if (f.getReceiverAlias() != null && !f.getReceiverAlias().trim().isEmpty()) {
+                        tempAliasMap.put(f.getReceiver().getId(), f.getReceiverAlias());
+                    }
+                }
+            }
+            aliasByRecipientId = tempAliasMap;
+        }
+
         Map<String, List<Long>> pushGroup = new HashMap<>();
 
         for (ChatRoomMember m : eligibleMembers) {
-            String resolvedName = senderNickname;
-            if (!room.isAnonymous() && !room.isOfficial()) {
-                String alias = friendRepository.findByRequesterAndReceiver(m.getMember(), sender)
-                        .filter(f -> f.getStatus() == FriendStatus.ACCEPTED)
-                        .map(kr.inuappcenterportal.inuportal.domain.member.model.Friend::getRequesterAlias)
-                        .orElseGet(() -> friendRepository.findByRequesterAndReceiver(sender, m.getMember())
-                                .filter(f -> f.getStatus() == FriendStatus.ACCEPTED)
-                                .map(kr.inuappcenterportal.inuportal.domain.member.model.Friend::getReceiverAlias)
-                                .orElse(null));
-                if (alias != null && !alias.trim().isEmpty()) {
-                    resolvedName = alias;
-                }
-            }
+            String resolvedName = aliasByRecipientId.getOrDefault(m.getMember().getId(), senderNickname);
 
             String title;
             String body;
 
-            if (room.isOfficial()) {
+            if (room.isOfficial() && room.getType() == ChatRoomType.PERSONAL) {
                 title = "INTIP 운영자";
                 body = content;
             } else if (room.getType() == ChatRoomType.PERSONAL) {
@@ -1505,28 +1840,27 @@ public class ChatRoomService {
         });
     }
 
-    private ChatMessageResponseDto convertToDto(ChatMessage message) {
+    private ChatMessageResponseDto convertToDto(ChatMessage message, Map<Long, Long> memberIdToChatRoomMemberIdMap) {
         String nickname = message.getSenderNickname();
         if (message.getChatRoom().isOfficial() && message.getSender().getRoles().contains("ROLE_ADMIN")) {
             nickname = chatRedisService.getOrAssignAdminNickname(message.getChatRoom().getId(),
                     message.getSender().getId());
         }
 
-        Long senderChatRoomMemberId = chatRoomMemberRepository.findByChatRoomAndMember(message.getChatRoom(), message.getSender())
-                .map(ChatRoomMember::getId)
-                .orElse(null);
+        Long senderChatRoomMemberId = memberIdToChatRoomMemberIdMap.get(message.getSender().getId());
 
         return ChatMessageResponseDto.builder()
                 .messageId(message.getId())
                 .roomId(message.getChatRoom().getId())
                 .senderNickname(nickname)
-                .senderHash(getSenderHash(message.getSender().getId()))
+                .senderHash(getSenderHash(message.getChatRoom().getId(), message.getSender().getId()))
                 .senderChatRoomMemberId(senderChatRoomMemberId)
                 .content(message.getContent())
                 .imageCount(message.getImageCount())
                 .unreadCount(0)
                 .messageType(message.getMessageType())
                 .extraData(message.getExtraData())
+                .replyTo(ChatMessageResponseDto.toReplyPreview(message))
                 .createDate(message.getCreateDate())
                 .build();
     }
@@ -1538,8 +1872,7 @@ public class ChatRoomService {
         Member member = memberRepository.findById(memberId)
                 .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
 
-        ChatRoomMember chatRoomMember = chatRoomMemberRepository.findByChatRoomAndMember(room, member)
-                .orElseThrow(() -> new MyException(MyErrorCode.NOT_CHATROOM_MEMBER));
+        ChatRoomMember chatRoomMember = requireJoinedMember(room, member);
 
         chatRoomMember.togglePush();
         return chatRoomMember.getPushEnabled();
@@ -1547,7 +1880,7 @@ public class ChatRoomService {
 
     @Transactional
     public ChatRoomResponseDto inviteFriends(Long roomId, ChatRoomInviteRequestDto requestDto, Long memberId) {
-        ChatRoom chatRoom = chatRoomRepository.findById(roomId)
+        ChatRoom chatRoom = chatRoomRepository.findByIdForUpdate(roomId)
                 .orElseThrow(() -> new MyException(MyErrorCode.NOT_FOUND_CHATROOM));
 
         if (chatRoom.isAnonymous()) {
@@ -1623,46 +1956,19 @@ public class ChatRoomService {
         }
 
         // 입장 알림 시스템 메시지 생성 및 발송
-        String invitedNicknames = targetMembers.stream()
-                .map(Member::getNickname)
+        String requesterDisplayName = resolveDisplayName(chatRoom, requester, requesterMember);
+        String invitedNames = targetMembers.stream()
+                .map(t -> resolveDisplayName(chatRoom, t, null))
                 .collect(Collectors.joining(", "));
-        String systemContent = requester.getNickname() + "님이 " + invitedNicknames + "님을 초대했습니다.";
-
-        Long messageId = TSID.fast().toLong();
-        LocalDateTime now = LocalDateTime.now();
-
-        ChatMessage chatMessage = ChatMessage.builder()
-                .id(messageId)
-                .chatRoom(chatRoom)
-                .sender(requester)
-                .content(systemContent)
-                .senderNickname("알림")
-                .imageCount(0)
-                .createDate(now)
-                .modifiedDate(now)
-                .build();
-        chatMessageRepository.save(chatMessage);
-
-        ChatMessageResponseDto systemMessageDto = ChatMessageResponseDto.builder()
-                .messageId(messageId)
-                .roomId(chatRoom.getId())
-                .senderNickname("알림")
-                .senderHash(getSenderHash(memberId))
-                .senderChatRoomMemberId(requesterMember.getId())
-                .content(systemContent)
-                .imageCount(0)
-                .unreadCount(0)
-                .createDate(now)
-                .build();
-
-        broadcastAndCache(chatRoom.getId(), systemMessageDto);
+        String systemContent = requesterDisplayName + "님이 " + invitedNames + "님을 초대했습니다.";
+        saveAndBroadcastSystemMessage(chatRoom, requester, requesterMember.getId(), systemContent);
 
         // 푸시 알림 발송 (새로 초대된 멤버들에게 알림 발송)
         List<Long> targetMemberIds = targetMembers.stream().map(Member::getId).toList();
         fcmAsyncService.sendAsyncChatNotification(
                 targetMemberIds,
                 chatRoom.getTitle() != null && !chatRoom.getTitle().isEmpty() ? chatRoom.getTitle() : "그룹 채팅",
-                requester.getNickname() + "님이 회원님을 그룹 채팅에 초대했습니다.",
+                requesterDisplayName + "님이 회원님을 그룹 채팅에 초대했습니다.",
                 chatRoom.getId(),
                 false
         );
@@ -1670,7 +1976,7 @@ public class ChatRoomService {
         int finalParticipants = chatRoomMemberRepository.countByChatRoomAndStatus(chatRoom, ChatMemberStatus.JOINED);
         boolean isOwner = chatRoom.getCreator().getId().equals(memberId);
         boolean pushEnabled = requesterMember.getPushEnabled() != null ? requesterMember.getPushEnabled() : true;
-        return ChatRoomResponseDto.of(chatRoom, finalParticipants, getSenderHash(memberId), isOwner, pushEnabled);
+        return ChatRoomResponseDto.of(chatRoom, finalParticipants, getSenderHash(chatRoom.getId(), memberId), isOwner, pushEnabled);
     }
 
     private String getFriendAlias(Long viewerId, Member target) {

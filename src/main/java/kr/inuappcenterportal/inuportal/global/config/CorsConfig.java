@@ -21,10 +21,14 @@ public class CorsConfig {
                 "https://portal-dev.inuappcenter.kr",
                 "https://ultimate-sugang-web.inuappcenter.kr",
                 "https://ultimate-sugang-web.pages.dev",
+                "https://*.ultimate-sugang-web.pages.dev",
+                "https://inu-sugang-simulator-dev.pages.dev",
+                "https://*.inu-sugang-simulator-dev.pages.dev",
                 "https://intip.inuappcenter.kr",
                 "https://intip-test.pages.dev",
                 "https://*.intip-test.pages.dev",
-                "http://localhost:5173"
+                "http://localhost:5173",
+                "http://127.0.0.1:5173"
         ));
         configuration.addAllowedHeader("*");
         configuration.addAllowedMethod("*");

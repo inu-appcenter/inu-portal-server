@@ -25,6 +25,7 @@ import reactor.core.publisher.Mono;
 
 import java.util.HashMap;
 import java.util.List;
+import java.util.Objects;
 
 
 @Service
@@ -75,7 +76,10 @@ public class FireService {
     @Transactional
     public void rating(Member member, FireRatingDto fireRatingDto) throws JsonProcessingException {
         Fire fire = fireRepository.findByRequestId(fireRatingDto.getReq_id()).orElseThrow(()->new MyException(MyErrorCode.IMAGE_NOT_FOUND));
-        if(fire.getIsRated()){
+        if (member == null || !Objects.equals(fire.getMemberId(), member.getId())) {
+            throw new MyException(MyErrorCode.HAS_NOT_FIRE_AUTHORIZATION);
+        }
+        if (Boolean.TRUE.equals(fire.getIsRated())) {
             throw new MyException(MyErrorCode.RATED_IMAGE);
         }
         fire.rate();

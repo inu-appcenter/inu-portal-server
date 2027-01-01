@@ -6,7 +6,9 @@ import kr.inuappcenterportal.inuportal.domain.cafeteria.service.CafeteriaService
 import kr.inuappcenterportal.inuportal.domain.member.dto.LoginDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.MemberUpdateNicknameDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.TokenDto;
+import kr.inuappcenterportal.inuportal.domain.member.enums.SignupSource;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
+import kr.inuappcenterportal.inuportal.domain.dailyBrief.repository.DailyBriefSettingRepository;
 import kr.inuappcenterportal.inuportal.domain.member.repository.MemberRepository;
 import kr.inuappcenterportal.inuportal.domain.member.service.MemberService;
 import kr.inuappcenterportal.inuportal.domain.notice.service.NoticeService;
@@ -69,6 +71,8 @@ public class MemberTest {
     MemberRepository memberRepository;
     @Autowired
     MemberService memberService;
+    @Autowired
+    DailyBriefSettingRepository dailyBriefSettingRepository;
 
     @Test
     @DisplayName("로그인 성공 테스트 - 회원가입이 되어있지 않은 회원")
@@ -85,6 +89,52 @@ public class MemberTest {
                 .andDo(print());
         verify(schoolLoginRepository,times(1)).loginCheck(studentId,password);
         verify(schoolLoginRepository,times(1)).resolveRoles(studentId);
+    }
+
+    @Test
+    @DisplayName("수강신청 전용 로그인 후 findAllActive/findAllIds/DailyBrief 에서 제외되고 온보딩 완료 시 포함된다")
+    public void sugangLoginExcludedUntilOnboardingCompleted() throws Exception {
+        String studentId = "202699999";
+        String password = "pw";
+        String body = makeLoginBody(studentId, password);
+        when(schoolLoginRepository.loginCheck(studentId, password)).thenReturn(true);
+        when(schoolLoginRepository.resolveRoles(studentId)).thenReturn(Collections.singletonList("ROLE_USER"));
+
+        mockMvc.perform(post("/api/members/login")
+                        .header("X-Client-App", "sugang")
+                        .content(body)
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.isNewMember").value(true));
+
+        Member sugangMember = memberRepository.findByStudentId(studentId).orElseThrow();
+        assertEquals(SignupSource.SUGANG, sugangMember.getSignupSource());
+        assertNull(sugangMember.getIntipJoinedAt());
+        assertFalse(sugangMember.isIntipMember());
+        assertTrue(dailyBriefSettingRepository.findByMember(sugangMember).isEmpty());
+        assertFalse(memberRepository.findAllIds().contains(sugangMember.getId()));
+        assertTrue(memberRepository.findAllActive().stream().noneMatch(m -> m.getId().equals(sugangMember.getId())));
+
+        String onboardingBody = """
+                {"nickname":"수강전환유저","fireId":2,"realName":"김인천","realNameSource":"MANUAL","isAcademicVerified":false}
+                """;
+        TokenDto token = memberService.login(sugangMember);
+        mockMvc.perform(post("/api/members/onboarding")
+                        .header("Auth", token.getAccessToken())
+                        .content(onboardingBody)
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.isIntipMember").value(true))
+                .andExpect(jsonPath("$.data.signupSource").value("SUGANG"));
+
+        Member converted = memberRepository.findById(sugangMember.getId()).orElseThrow();
+        assertNotNull(converted.getIntipJoinedAt());
+        assertTrue(converted.getTermsAgreed());
+        assertTrue(dailyBriefSettingRepository.findByMember(converted).isPresent());
+        assertTrue(memberRepository.findAllIds().contains(converted.getId()));
+        assertTrue(memberRepository.findAllActive().stream().anyMatch(m -> m.getId().equals(converted.getId())));
     }
 
     @Test

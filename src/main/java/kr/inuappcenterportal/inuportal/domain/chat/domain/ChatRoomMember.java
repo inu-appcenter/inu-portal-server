@@ -12,7 +12,17 @@ import lombok.NoArgsConstructor;
 @Entity
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
-@Table(name = "chat_room_member")
+@Table(
+        name = "chat_room_member",
+        uniqueConstraints = @UniqueConstraint(
+                name = "uk_chat_room_member_room_member",
+                columnNames = {"chat_room_id", "member_id"}
+        ),
+        indexes = {
+                @Index(name = "idx_chat_room_member_member_status", columnList = "member_id, status"),
+                @Index(name = "idx_chat_room_member_room_status_read", columnList = "chat_room_id, status, last_read_message_id")
+        }
+)
 public class ChatRoomMember extends BaseTimeEntity {
 
     @Id
@@ -40,6 +50,9 @@ public class ChatRoomMember extends BaseTimeEntity {
     @Column(name = "custom_title")
     private String customTitle;
 
+    @Column(name = "anonymous_nickname", length = 30)
+    private String anonymousNickname;
+
     @Builder
     public ChatRoomMember(ChatRoom chatRoom, Member member, String customTitle) {
         this.chatRoom = chatRoom;
@@ -51,6 +64,10 @@ public class ChatRoomMember extends BaseTimeEntity {
 
     public void updateCustomTitle(String customTitle) {
         this.customTitle = customTitle;
+    }
+
+    public void assignAnonymousNickname(String anonymousNickname) {
+        this.anonymousNickname = anonymousNickname;
     }
 
     public void leave() {

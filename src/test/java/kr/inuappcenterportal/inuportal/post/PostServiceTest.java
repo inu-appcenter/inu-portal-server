@@ -370,7 +370,7 @@ public class PostServiceTest {
         Post post = Post.builder().title("title").content("content").category("category").member(member).anonymous(false).build();
         ReflectionTestUtils.setField(post,"id",1L);
         when(postRepository.findByIdAndIsDeletedFalseWithPostMember(1L)).thenReturn(Optional.of(post));
-        when(reportRepository.existsByPostIdAndMemberId(any(),any())).thenReturn(true);
+        when(reportRepository.existsByPostIdAndMemberIdExcludingReplyReports(any(),any())).thenReturn(true);
 
         //when
         MyException exception = assertThrows(MyException.class,()->postService.getPost(1L,member,address));

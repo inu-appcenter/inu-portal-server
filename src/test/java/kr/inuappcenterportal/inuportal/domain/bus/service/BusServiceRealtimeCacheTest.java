@@ -93,12 +93,12 @@ class BusServiceRealtimeCacheTest {
     }
 
     @Test
-    @DisplayName("60초 초과 스냅샷은 503(BUS_ARRIVAL_UNAVAILABLE) 예외를 던진다")
-    void throws503WhenSnapshotIsStale() throws Exception {
+    @DisplayName("60초 초과 스냅샷은 TTL 내 스테일 캐시 폴백으로 정상 반환한다")
+    void returnsStaleSnapshotWithinTtl() throws Exception {
         String bstopId = "164000395";
         BusArrivalCacheSnapshot snapshot = BusArrivalCacheSnapshot.builder()
                 .updatedAt(DAY_INSTANT.toEpochMilli() - 61_000L)
-                .items(List.of())
+                .items(List.of(BusArrivalItemDto.builder().routeId("165000012").routeNo("8").bstopId(bstopId).build()))
                 .build();
 
         String snapshotJson = objectMapper.writeValueAsString(snapshot);
@@ -107,10 +107,9 @@ class BusServiceRealtimeCacheTest {
         given(redisService.getValue(BusArrivalCacheSnapshot.KEY_PREFIX + bstopId))
                 .willReturn(snapshotJson);
 
-        assertThatThrownBy(() -> busQueryService.getRealtimeArrivals(bstopId))
-                .isInstanceOf(MyException.class)
-                .extracting("errorCode")
-                .isEqualTo(MyErrorCode.BUS_ARRIVAL_UNAVAILABLE);
+        List<BusArrivalItemDto> result = busQueryService.getRealtimeArrivals(bstopId);
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).getRouteNo()).isEqualTo("8");
     }
 
     @Test
@@ -171,15 +170,15 @@ class BusServiceRealtimeCacheTest {
     }
 
     @Test
-    @DisplayName("다중 정류장 요청 중 하나라도 만료되면 전체 503 예외를 전파한다")
-    void throws503WhenAnyStopInMultiQueryIsStale() throws Exception {
+    @DisplayName("다중 정류장 요청 중 일부 스냅샷이 지연되어도 TTL 내면 정상 병합 반환한다")
+    void returnsCombinedWhenAnyStopInMultiQueryIsStaleWithinTtl() throws Exception {
         BusArrivalCacheSnapshot fresh = BusArrivalCacheSnapshot.builder()
                 .updatedAt(DAY_INSTANT.toEpochMilli() - 10_000L)
-                .items(List.of())
+                .items(List.of(BusArrivalItemDto.builder().routeId("1").busId("A").bstopId("164000395").build()))
                 .build();
         BusArrivalCacheSnapshot stale = BusArrivalCacheSnapshot.builder()
                 .updatedAt(DAY_INSTANT.toEpochMilli() - 65_000L)
-                .items(List.of())
+                .items(List.of(BusArrivalItemDto.builder().routeId("2").busId("B").bstopId("164000396").build()))
                 .build();
 
         String freshJson = objectMapper.writeValueAsString(fresh);
@@ -191,10 +190,8 @@ class BusServiceRealtimeCacheTest {
         given(redisService.getValue(BusArrivalCacheSnapshot.KEY_PREFIX + "164000396"))
                 .willReturn(staleJson);
 
-        assertThatThrownBy(() -> busQueryService.getRealtimeArrivals("164000395, 164000396"))
-                .isInstanceOf(MyException.class)
-                .extracting("errorCode")
-                .isEqualTo(MyErrorCode.BUS_ARRIVAL_UNAVAILABLE);
+        List<BusArrivalItemDto> result = busQueryService.getRealtimeArrivals("164000395, 164000396");
+        assertThat(result).hasSize(2);
     }
 
     @Test

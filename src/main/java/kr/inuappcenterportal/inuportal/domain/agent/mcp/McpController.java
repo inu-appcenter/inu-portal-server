@@ -87,6 +87,13 @@ public class McpController {
                         ? (Map<String, Object>) params.get("arguments")
                         : Collections.emptyMap();
 
+                Optional<AgentTool> targetTool = agentToolRegistry.findTool(toolName);
+                if (targetTool.isPresent() && targetTool.get().getDefinition().requiresLogin() && member == null) {
+                    return ResponseEntity.ok(McpJsonRpcResponse.error(
+                            requestId, -32001, "Authentication required for tool: " + toolName
+                    ));
+                }
+
                 AgentTool.ToolResult result = agentToolRegistry.execute(toolName, member, arguments);
 
                 List<Map<String, Object>> content = new ArrayList<>();

@@ -82,16 +82,15 @@ public class CourseOfferingService {
             boolean exposeProfessor
     ) {
         Semester semester = getOpenSemester();
-        List<CourseOffering> offerings = courseOfferingRepository.findAllBySemesterId(semester.getId()).stream()
-                .filter(item -> matches(deptCode, item.getDeptCode()))
-                .filter(item -> matches(isuCode, item.getIsuCode()))
-                .filter(item -> matches(isuFldCode, item.getIsuFldCode()))
-                .filter(item -> matches(cnctrIsuCode, item.getCnctrIsuCode()))
-                .filter(item -> !Boolean.TRUE.equals(hussOnly) || "Y".equalsIgnoreCase(item.getHussCourseYn()))
-                .filter(item -> !Boolean.TRUE.equals(majorOnly) || (item.getIsuNameRaw() != null && item.getIsuNameRaw().contains("전공")))
-                .filter(item -> matchesKeyword(item, keyword))
+        List<CourseOffering> offerings = courseOfferingRepository
+                .findOpenOfferings(semester.getId(), deptCode, isuCode, isuFldCode, cnctrIsuCode, hussOnly, majorOnly, keyword)
+                .stream()
                 .sorted(openCourseComparator())
                 .toList();
+
+        if (offerings.isEmpty()) {
+            return List.of();
+        }
 
         Map<Long, List<CourseMeeting>> meetings = courseMeetingRepository
                 .findAllByCourseOfferingIdIn(offerings.stream().map(CourseOffering::getId).toList()).stream()
@@ -114,7 +113,8 @@ public class CourseOfferingService {
                 Comparator.comparing(CourseOfferingOptionsResponseDto.CodeNameOption::name)
                         .thenComparing(CourseOfferingOptionsResponseDto.CodeNameOption::code));
         List<CourseOfferingOptionsResponseDto.CodeNameOption> connectedMajors = distinctOptions(
-                offerings, CourseOffering::getCnctrIsuCode, CourseOffering::getCnctrIsuNameRaw,
+                offerings.stream().filter(this::isConnectedMajor).toList(),
+                CourseOffering::getDeptCode, CourseOffering::getDeptNameRaw,
                 Comparator.comparing(CourseOfferingOptionsResponseDto.CodeNameOption::name)
                         .thenComparing(CourseOfferingOptionsResponseDto.CodeNameOption::code));
 
@@ -173,21 +173,9 @@ public class CourseOfferingService {
                 .orElseThrow(() -> new MyException(MyErrorCode.SEMESTER_NOT_FOUND));
     }
 
-    private boolean matches(String expected, String actual) {
-        return blank(expected) || Objects.equals(expected, actual);
-    }
-
-    private boolean matchesKeyword(CourseOffering offering, String keyword) {
-        if (blank(keyword)) return true;
-        String trimmed = keyword.trim();
-        return contains(offering.getSubjectNumber(), trimmed)
-                || contains(offering.getCourse().getCourseCode(), trimmed)
-                || contains(offering.getCourse().getTitle(), trimmed)
-                || contains(offering.getCourse().getEnglishTitle(), trimmed);
-    }
-
-    private boolean contains(String value, String keyword) {
-        return value != null && value.contains(keyword);
+    private boolean isConnectedMajor(CourseOffering item) {
+        return (item.getDeptNameRaw() != null && item.getDeptNameRaw().contains("연계전공"))
+                || (item.getIsuNameRaw() != null && item.getIsuNameRaw().contains("연계전공"));
     }
 
     private Comparator<CourseOffering> openCourseComparator() {

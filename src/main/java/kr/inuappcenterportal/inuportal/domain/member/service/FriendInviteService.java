@@ -37,6 +37,7 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class FriendInviteService {
 
+    public static final long INVITE_TTL_DAYS = 7L;
     /** URL/QR에 그대로 실리므로 대소문자 혼동이 적고 인코딩이 필요 없는 문자만 사용한다. */
     private static final String CODE_ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     private static final int CODE_LENGTH = 22;
@@ -54,16 +55,23 @@ public class FriendInviteService {
     @Value("${friendInviteBaseUrl:https://intip.inuappcenter.kr}")
     private String friendInviteBaseUrl;
 
-    /** 유효한 코드가 있으면 그대로, 없으면 새로 발급해서 돌려준다. */
+    /** 유효한 코드가 있으면 그대로, 없거나 만료됐으면 새로 발급해서 돌려준다. */
     @Transactional
     public FriendInviteCodeResponseDto getOrCreateInviteCode(Long memberId) {
         Member member = findMember(memberId);
+        LocalDateTime now = LocalDateTime.now(clock);
 
-        FriendInviteCode inviteCode = friendInviteCodeRepository
-                .findFirstByMemberAndRevokedAtIsNullOrderByIdDesc(member)
-                .orElseGet(() -> issueCode(member));
+        Optional<FriendInviteCode> activeOpt = friendInviteCodeRepository
+                .findFirstByMemberAndRevokedAtIsNullOrderByIdDesc(member);
+        if (activeOpt.isPresent()) {
+            FriendInviteCode active = activeOpt.get();
+            if (!active.isExpired(now)) {
+                return toResponse(active);
+            }
+            active.revoke(now);
+        }
 
-        return toResponse(inviteCode);
+        return toResponse(issueCode(member, now));
     }
 
     /** 기존 코드를 모두 폐기하고 새 코드를 발급한다. 유출된 링크를 끊는 유일한 수단이다. */
@@ -75,7 +83,7 @@ public class FriendInviteService {
         List<FriendInviteCode> activeCodes = friendInviteCodeRepository.findAllByMemberAndRevokedAtIsNull(member);
         activeCodes.forEach(activeCode -> activeCode.revoke(now));
 
-        return toResponse(issueCode(member));
+        return toResponse(issueCode(member, now));
     }
 
     /**
@@ -87,8 +95,10 @@ public class FriendInviteService {
         Member owner = findActiveCode(code).getMember();
 
         return FriendInvitePreviewResponseDto.builder()
-                .nickname(owner.getNickname())
+                .nickname(owner.getDisplayName())
+                .realName(owner.getDisplayName())
                 .studentId(owner.getMaskedStudentId())
+                .department(owner.getResolvedDepartmentName())
                 .fireId(owner.getFireId())
                 .build();
     }
@@ -126,7 +136,7 @@ public class FriendInviteService {
 
         fcmAsyncService.sendAsyncTrackedNotification(
                 List.of(owner.getId()),
-                accepter.getNickname() + "님과 친구가 되었어요.",
+                accepter.getDisplayName() + "님과 친구가 되었어요.",
                 "친구의 시간표를 확인하거나 반가운 인사를 건네보세요!",
                 FcmMessageType.FRIEND,
                 friend.getId(),
@@ -135,8 +145,10 @@ public class FriendInviteService {
         return FriendResponseDto.builder()
                 .friendId(friend.getId())
                 .friendMemberId(owner.getId())
-                .nickname(owner.getNickname())
+                .nickname(owner.getDisplayName())
+                .realName(owner.getDisplayName())
                 .studentId(owner.getMaskedStudentId())
+                .department(owner.getResolvedDepartmentName())
                 .fireId(owner.getFireId())
                 .build();
     }
@@ -152,17 +164,22 @@ public class FriendInviteService {
     }
 
     private FriendInviteCode findActiveCode(String code) {
-        return friendInviteCodeRepository.findByCodeAndRevokedAtIsNull(code)
+        FriendInviteCode inviteCode = friendInviteCodeRepository.findByCodeAndRevokedAtIsNull(code)
                 .orElseThrow(() -> new MyException(MyErrorCode.NOT_FOUND_FRIEND_INVITE_CODE));
+        if (inviteCode.isExpired(LocalDateTime.now(clock))) {
+            throw new MyException(MyErrorCode.NOT_FOUND_FRIEND_INVITE_CODE);
+        }
+        return inviteCode;
     }
 
-    private FriendInviteCode issueCode(Member member) {
+    private FriendInviteCode issueCode(Member member, LocalDateTime now) {
         for (int attempt = 0; attempt < MAX_CODE_GENERATION_ATTEMPTS; attempt++) {
             String candidate = generateCode();
             if (!friendInviteCodeRepository.existsByCode(candidate)) {
                 return friendInviteCodeRepository.save(FriendInviteCode.builder()
                         .member(member)
                         .code(candidate)
+                        .expiresAt(now.plusDays(INVITE_TTL_DAYS))
                         .build());
             }
         }
@@ -181,6 +198,7 @@ public class FriendInviteService {
         return FriendInviteCodeResponseDto.builder()
                 .code(inviteCode.getCode())
                 .url(friendInviteBaseUrl + "/friend/invite/" + inviteCode.getCode())
+                .expiresAt(inviteCode.getExpiresAt())
                 .build();
     }
 }

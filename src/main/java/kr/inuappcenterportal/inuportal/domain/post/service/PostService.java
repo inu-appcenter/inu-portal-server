@@ -185,7 +185,7 @@ public class PostService {
     @Transactional
     public PostResponseDto getPost(Long postId,Member member,String address){
         Post post = postRepository.findByIdAndIsDeletedFalseWithPostMember(postId).orElseThrow(()->new MyException(MyErrorCode.POST_NOT_FOUND));
-        if(member!=null&&reportRepository.existsByPostIdAndMemberId(postId,member.getId())){
+        if(member!=null&&reportRepository.existsByPostIdAndMemberIdExcludingReplyReports(postId,member.getId())){
             throw new MyException(MyErrorCode.BANNED_POST);
         }
 

@@ -7,6 +7,9 @@ import kr.inuappcenterportal.inuportal.domain.department.repository.SchoolDepart
 import kr.inuappcenterportal.inuportal.domain.member.dto.*;
 import kr.inuappcenterportal.inuportal.domain.member.enums.MemberType;
 import kr.inuappcenterportal.inuportal.domain.member.enums.RealNameSource;
+import kr.inuappcenterportal.inuportal.domain.member.enums.SignupSource;
+import kr.inuappcenterportal.inuportal.domain.mockRegistration.repository.MockEnrollmentRepository;
+import kr.inuappcenterportal.inuportal.domain.mockRegistration.repository.MockWatchlistRepository;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
 import kr.inuappcenterportal.inuportal.domain.member.repository.MemberRepository;
 import kr.inuappcenterportal.inuportal.domain.member.repository.SchoolLoginRepository;
@@ -66,6 +69,12 @@ public class FreshmanAndOnboardingServiceTest {
 
     @Mock
     private ScrapRepository scrapRepository;
+
+    @Mock
+    private MockWatchlistRepository mockWatchlistRepository;
+
+    @Mock
+    private MockEnrollmentRepository mockEnrollmentRepository;
 
     @Mock
     private DailyBriefSettingRepository dailyBriefSettingRepository;
@@ -234,6 +243,39 @@ public class FreshmanAndOnboardingServiceTest {
     }
 
     @Test
+    @DisplayName("수강신청 전용 계정이 온보딩을 완료하면 intipJoinedAt, termsAgreed가 설정되고 DailyBriefSetting이 생성된다")
+    void sugangMemberCompleteOnboardingTransitionsToIntipMember() {
+        Long memberId = 55L;
+        Member member = Member.builder().studentId("202612345").roles(List.of("ROLE_USER")).build();
+        member.setSignupSource(SignupSource.SUGANG);
+        ReflectionTestUtils.setField(member, "id", memberId);
+
+        when(memberRepository.findById(memberId)).thenReturn(Optional.of(member));
+        when(memberRepository.existsByNickname("수강전환유저")).thenReturn(false);
+
+        SchoolDepartment schoolDept = SchoolDepartment.create("CSE", "컴퓨터공학부", 2026, "10");
+        when(schoolDepartmentRepository.findByCodeAndActiveTrue("CSE")).thenReturn(Optional.of(schoolDept));
+
+        OnboardingRequestDto dto = new OnboardingRequestDto(
+                "수강전환유저",
+                2L,
+                "홍길동",
+                RealNameSource.PORTAL_SCRAPE,
+                "CSE",
+                true
+        );
+
+        MemberResponseDto response = memberService.completeOnboarding(memberId, dto);
+
+        assertTrue(member.isIntipMember());
+        assertNotNull(member.getIntipJoinedAt());
+        assertTrue(member.getTermsAgreed());
+        assertTrue(response.isIntipMember());
+        assertEquals(SignupSource.SUGANG, response.getSignupSource());
+        verify(dailyBriefService, times(1)).createDefaultSetting(member);
+    }
+
+    @Test
     @DisplayName("3월 학번 첫 로그인 시 빈 STUDENT 레코드를 제거하고 기존 FRESHMAN 레코드를 정규 학번으로 승격한 뒤 새 JWT를 반환한다")
     void checkAndMergeFreshmanInPlaceUpgradeTest() {
         Long currentMemberId = 200L;
@@ -273,7 +315,9 @@ public class FreshmanAndOnboardingServiceTest {
         assertNotNull(response.getToken());
         assertEquals("upgraded_access_token", response.getToken().getAccessToken());
 
-        // 빈 신규 STUDENT 레코드와 기본 설정만 삭제되고, FRESHMAN 레코드는 보존·승격된다
+        // 빈 신규 STUDENT 레코드의 모의 수강신청 데이터와 기본 설정을 먼저 정리하고 삭제한다
+        verify(mockWatchlistRepository).deleteAllByMemberIdForWithdrawal(currentMemberId);
+        verify(mockEnrollmentRepository).deleteAllByMemberIdForWithdrawal(currentMemberId);
         verify(dailyBriefSettingRepository).deleteByMember(currentMember);
         verify(dailyBriefSettingRepository).flush();
         verify(memberRepository).delete(currentMember);
@@ -373,6 +417,8 @@ public class FreshmanAndOnboardingServiceTest {
         TokenDto token = memberService.convertFreshmanToStudent(freshmanId, new LoginDto("202701234", "pw1234"));
 
         assertEquals("converted_access_token", token.getAccessToken());
+        verify(mockWatchlistRepository).deleteAllByMemberIdForWithdrawal(existingId);
+        verify(mockEnrollmentRepository).deleteAllByMemberIdForWithdrawal(existingId);
         verify(dailyBriefSettingRepository).deleteByMember(existingStudent);
         verify(memberRepository).delete(existingStudent);
         verify(memberRepository, never()).delete(freshman);

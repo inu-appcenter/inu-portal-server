@@ -52,8 +52,8 @@ public class ReservationController {
             @ApiResponse(responseCode = "200", description = "예약 상세 조회 성공", content = @Content(schema = @Schema(implementation = ResponseDto.class)))
     })
     @GetMapping("/{reservationId}")
-    public ResponseEntity<ResponseDto<ReservationDetail>> get(@PathVariable Long reservationId) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(ResponseDto.of(reservationService.getDetail(reservationId), "예약 조회 성공"));
+    public ResponseEntity<ResponseDto<ReservationDetail>> get(@PathVariable Long reservationId, @AuthenticationPrincipal Member member) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(ResponseDto.of(reservationService.getDetail(reservationId, member), "예약 조회 성공"));
     }
 
     @Operation(summary = "예약 물품별 리스트 조회", description = "헤더 Auth에 발급받은 토큰을 보내주세요. url 파라미터에 물품의 id를 보내주세요.")
@@ -61,8 +61,9 @@ public class ReservationController {
             @ApiResponse(responseCode = "201", description = "예약 물품별 리스트 조회 성공", content = @Content(schema = @Schema(implementation = ListResponseDto.class)))
     })
     @GetMapping("/item/{itemId}")
-    public ResponseEntity<ListResponseDto<ReservationPreview>> getListByItemId(@PathVariable Long itemId, @RequestParam(required = false,defaultValue = "1") @Min(1) int page) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(reservationService.getListByItemId(itemId, page));
+    public ResponseEntity<ListResponseDto<ReservationPreview>> getListByItemId(@PathVariable Long itemId, @RequestParam(required = false,defaultValue = "1") @Min(1) int page,
+                                                                               @AuthenticationPrincipal Member member) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(reservationService.getListByItemId(itemId, page, member));
     }
 
     @Operation(summary = "예약한 당사자가 직접 삭제", description = "헤더 Auth에 발급받은 토큰을 보내주세요. url 파라미터에 예약 id를 보내주세요.")
