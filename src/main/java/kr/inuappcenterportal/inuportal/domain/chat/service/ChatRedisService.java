@@ -6,8 +6,10 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -18,7 +20,11 @@ public class ChatRedisService {
 
     private final RedisTemplate<String, String> redisTemplate;
 
-    private static final String ROOM_USERS_KEY_PREFIX = "room:%d:users";
+    private static final String ROOM_USERS_KEY_PREFIX = "room:%d:users"; // 레거시 정리용
+    private static final String ROOM_ACTIVE_SESSIONS_KEY_PREFIX = "room:%d:active"; // ZSet: memberId:sessionId -> expireAtMs
+    private static final long ACTIVE_SESSION_TTL_MS = 120_000L;
+    private static final Duration ACTIVE_SESSION_KEY_TTL = Duration.ofMinutes(5);
+    private static final String DEFAULT_SESSION_ID = "legacy";
     private static final String ROOM_ANON_MAP_KEY_PREFIX = "room:%d:anon_map"; // memberId -> anonNum
     private static final String ROOM_ANON_NUMBERS_KEY_PREFIX = "room:%d:anon_numbers"; // 사용된 익명 번호 Set
     private static final String ROOM_ADMIN_MAP_KEY_PREFIX = "room:%d:admin_map"; // memberId -> adminNum
@@ -121,35 +127,108 @@ public class ChatRedisService {
     }
 
     /**
-     * 채팅방 접속자 추가 (Set)
+     * 채팅방 활성 세션 추가/갱신 (ZSet, score = 만료 시각 epoch ms)
+     */
+    public void addUserSessionToRoom(Long roomId, Long memberId, String sessionId) {
+        String key = activeSessionsKey(roomId);
+        String memberValue = formatSessionMember(memberId, sessionId);
+        double expireAt = System.currentTimeMillis() + ACTIVE_SESSION_TTL_MS;
+        redisTemplate.opsForZSet().add(key, memberValue, expireAt);
+        redisTemplate.expire(key, ACTIVE_SESSION_KEY_TTL);
+    }
+
+    /**
+     * 채팅방 활성 세션 TTL 연장 (하트비트/메시지 전송 시 호출)
+     */
+    public void refreshUserSession(Long roomId, Long memberId, String sessionId) {
+        addUserSessionToRoom(roomId, memberId, sessionId);
+    }
+
+    /**
+     * 특정 기기/탭의 채팅방 활성 세션 제거
+     */
+    public void removeUserSessionFromRoom(Long roomId, Long memberId, String sessionId) {
+        String key = activeSessionsKey(roomId);
+        redisTemplate.opsForZSet().remove(key, formatSessionMember(memberId, sessionId));
+    }
+
+    /**
+     * 특정 회원의 모든 활성 세션 제거 (퇴장·강퇴·탈퇴 시 호출)
+     */
+    public void removeAllUserSessionsFromRoom(Long roomId, Long memberId) {
+        String key = activeSessionsKey(roomId);
+        Set<String> members = redisTemplate.opsForZSet().range(key, 0, -1);
+        if (members != null && !members.isEmpty()) {
+            String prefix = memberId + ":";
+            List<String> toRemove = new ArrayList<>();
+            for (String entry : members) {
+                if (entry != null && entry.startsWith(prefix)) {
+                    toRemove.add(entry);
+                }
+            }
+            if (!toRemove.isEmpty()) {
+                redisTemplate.opsForZSet().remove(key, toRemove.toArray());
+            }
+        }
+        // 레거시 Set 키에 남아있을 수 있는 항목도 함께 정리
+        String legacyKey = String.format(ROOM_USERS_KEY_PREFIX, roomId);
+        redisTemplate.opsForSet().remove(legacyKey, String.valueOf(memberId));
+    }
+
+    /**
+     * 채팅방 접속자 추가 (레거시 호환)
      */
     public void addUserToRoom(Long roomId, Long memberId) {
-        String key = String.format(ROOM_USERS_KEY_PREFIX, roomId);
-        redisTemplate.opsForSet().add(key, String.valueOf(memberId));
+        addUserSessionToRoom(roomId, memberId, DEFAULT_SESSION_ID);
     }
 
     /**
-     * 채팅방 접속자 제거 (Set)
+     * 채팅방 접속자 제거 (레거시 호환)
      */
     public void removeUserFromRoom(Long roomId, Long memberId) {
-        String key = String.format(ROOM_USERS_KEY_PREFIX, roomId);
-        redisTemplate.opsForSet().remove(key, String.valueOf(memberId));
+        removeAllUserSessionsFromRoom(roomId, memberId);
     }
 
     /**
-     * 현재 채팅방 접속자 수 조회
+     * 현재 채팅방 접속자 수 조회 (만료 세션 제외)
      */
     public Long getRoomUserCount(Long roomId) {
-        String key = String.format(ROOM_USERS_KEY_PREFIX, roomId);
-        return redisTemplate.opsForSet().size(key);
+        return (long) getRoomUserIds(roomId).size();
     }
 
     /**
-     * 현재 채팅방 접속자 ID 목록 조회
+     * 현재 채팅방 접속자 ID 목록 조회 (만료 세션 선제 정리 후 memberId 중복 제거)
      */
     public Set<String> getRoomUserIds(Long roomId) {
-        String key = String.format(ROOM_USERS_KEY_PREFIX, roomId);
-        return redisTemplate.opsForSet().members(key);
+        String key = activeSessionsKey(roomId);
+        long now = System.currentTimeMillis();
+        redisTemplate.opsForZSet().removeRangeByScore(key, Double.NEGATIVE_INFINITY, now);
+
+        Set<String> members = redisTemplate.opsForZSet().range(key, 0, -1);
+        if (members == null || members.isEmpty()) {
+            return Collections.emptySet();
+        }
+        Set<String> userIds = new LinkedHashSet<>();
+        for (String entry : members) {
+            if (entry == null || entry.isBlank()) {
+                continue;
+            }
+            int sepIdx = entry.indexOf(':');
+            String memberIdStr = sepIdx > 0 ? entry.substring(0, sepIdx) : entry;
+            if (!memberIdStr.isBlank()) {
+                userIds.add(memberIdStr);
+            }
+        }
+        return userIds;
+    }
+
+    private String activeSessionsKey(Long roomId) {
+        return String.format(ROOM_ACTIVE_SESSIONS_KEY_PREFIX, roomId);
+    }
+
+    private String formatSessionMember(Long memberId, String sessionId) {
+        String normalizedSession = (sessionId == null || sessionId.isBlank()) ? DEFAULT_SESSION_ID : sessionId.trim();
+        return memberId + ":" + normalizedSession;
     }
 
     /**
