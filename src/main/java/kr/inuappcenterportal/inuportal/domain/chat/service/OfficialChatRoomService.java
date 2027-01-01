@@ -124,11 +124,6 @@ public class OfficialChatRoomService {
                 .endsAt(dto.getEndsAt())
                 .build());
 
-        chatRoomMemberRepository.save(ChatRoomMember.builder()
-                .chatRoom(chatRoom)
-                .member(admin)
-                .build());
-
         int addedCount = 0;
         if (dto.isAutoJoinEnabled()) {
             addedCount = syncEligibleMembers(chatRoom.getId()).addedCount();
@@ -323,11 +318,6 @@ public class OfficialChatRoomService {
                 .targetAdmissionYear(targetAdmissionYear)
                 .autoJoinEnabled(autoJoinEnabled)
                 .discoverable(discoverable)
-                .build());
-
-        chatRoomMemberRepository.save(ChatRoomMember.builder()
-                .chatRoom(room)
-                .member(admin)
                 .build());
 
         return autoJoinEnabled ? syncEligibleMembers(room.getId()).addedCount() : 0;

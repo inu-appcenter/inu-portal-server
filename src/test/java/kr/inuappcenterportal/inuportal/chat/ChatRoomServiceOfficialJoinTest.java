@@ -231,7 +231,7 @@ class ChatRoomServiceOfficialJoinTest {
     }
 
     @Test
-    @DisplayName("공식방 참여자 목록에서 운영자는 익명화(isAdmin=true, isOwner=false)되고 신입생은 입학년도, 재학생은 마스킹 학번을 반환한다")
+    @DisplayName("공식 1:1 상담방 참여자 목록에서 운영자는 익명화(isAdmin=true, isOwner=false)되고 신입생은 입학년도, 재학생은 마스킹 학번을 반환한다")
     void getParticipants_anonymizesOfficialAdminAndResolvesStudentIds() {
         Member admin = Member.builder().studentId("20200018").roles(List.of("ROLE_ADMIN")).build();
         ReflectionTestUtils.setField(admin, "id", 3L);
@@ -250,10 +250,10 @@ class ChatRoomServiceOfficialJoinTest {
         ReflectionTestUtils.setField(student, "memberType", MemberType.STUDENT);
 
         ChatRoom room = ChatRoom.builder()
-                .title("2026 신입생 톡방")
-                .maxCapacity(5000)
+                .title("INTIP 운영자")
+                .maxCapacity(10)
                 .identityMode(ChatIdentityMode.REAL_NAME)
-                .type(ChatRoomType.OPEN)
+                .type(ChatRoomType.PERSONAL)
                 .creator(admin)
                 .isOfficial(true)
                 .build();
@@ -297,7 +297,7 @@ class ChatRoomServiceOfficialJoinTest {
     }
 
     @Test
-    @DisplayName("공식방에서 운영자 프로필 조회 시 개인정보가 모두 비노출되고 isAdmin=true를 반환한다")
+    @DisplayName("공식 1:1 상담방에서 운영자 프로필 조회 시 개인정보가 모두 비노출되고 isAdmin=true를 반환한다")
     void getChatRoomMemberProfile_hidesOfficialAdminIdentity() {
         Member admin = Member.builder().studentId("20200018").roles(List.of("ROLE_ADMIN")).build();
         ReflectionTestUtils.setField(admin, "id", 3L);
@@ -308,10 +308,10 @@ class ChatRoomServiceOfficialJoinTest {
         ReflectionTestUtils.setField(freshman, "nickname", "김신입");
 
         ChatRoom room = ChatRoom.builder()
-                .title("2026 신입생 톡방")
-                .maxCapacity(5000)
+                .title("INTIP 운영자")
+                .maxCapacity(10)
                 .identityMode(ChatIdentityMode.REAL_NAME)
-                .type(ChatRoomType.OPEN)
+                .type(ChatRoomType.PERSONAL)
                 .creator(admin)
                 .isOfficial(true)
                 .build();
@@ -343,7 +343,7 @@ class ChatRoomServiceOfficialJoinTest {
     }
 
     @Test
-    @DisplayName("공식방에서 운영자를 대상으로 1:1 채팅 생성 시 INVALID_OFFICIAL_CHAT_TARGET 예외가 발생한다")
+    @DisplayName("공식 1:1 상담방에서 운영자를 대상으로 1:1 채팅 생성 시 INVALID_OFFICIAL_CHAT_TARGET 예외가 발생한다")
     void createOrGetPersonalChatRoomFromParticipant_blocksOfficialAdminTarget() {
         Member admin = Member.builder().studentId("20200018").roles(List.of("ROLE_ADMIN")).build();
         ReflectionTestUtils.setField(admin, "id", 3L);
@@ -351,10 +351,10 @@ class ChatRoomServiceOfficialJoinTest {
         ReflectionTestUtils.setField(student, "id", 85L);
 
         ChatRoom room = ChatRoom.builder()
-                .title("2026 신입생 톡방")
-                .maxCapacity(5000)
+                .title("INTIP 운영자")
+                .maxCapacity(10)
                 .identityMode(ChatIdentityMode.REAL_NAME)
-                .type(ChatRoomType.OPEN)
+                .type(ChatRoomType.PERSONAL)
                 .creator(admin)
                 .isOfficial(true)
                 .build();
@@ -610,5 +610,48 @@ class ChatRoomServiceOfficialJoinTest {
                 .isInstanceOf(MyException.class)
                 .extracting("errorCode")
                 .isEqualTo(MyErrorCode.INVALID_INPUT);
+    }
+
+    @Test
+    @DisplayName("sendOfficialAdminMessage는 비참여 관리자도 INTIP 운영자 명의로 발송 및 공지 고정할 수 있고 비관리자는 차단된다")
+    void sendOfficialAdminMessage_sendsAsOfficialAdminAndPinsNotice() {
+        Member admin = Member.builder().studentId("20200018").roles(List.of("ROLE_ADMIN")).build();
+        ReflectionTestUtils.setField(admin, "id", 3L);
+        ReflectionTestUtils.setField(admin, "nickname", "관리자실명");
+        Member user = Member.builder().studentId("20260001").roles(List.of("ROLE_USER")).build();
+        ReflectionTestUtils.setField(user, "id", 85L);
+
+        ChatRoom officialOpen = ChatRoom.builder()
+                .title("2026 신입생 톡방")
+                .maxCapacity(5000)
+                .identityMode(ChatIdentityMode.REAL_NAME)
+                .type(ChatRoomType.OPEN)
+                .creator(admin)
+                .isOfficial(true)
+                .build();
+        ReflectionTestUtils.setField(officialOpen, "id", 43L);
+        ReflectionTestUtils.setField(officialOpen, "status", ChatRoomStatus.ACTIVE);
+
+        when(memberRepository.findById(3L)).thenReturn(Optional.of(admin));
+        when(memberRepository.findById(85L)).thenReturn(Optional.of(user));
+        when(chatRoomRepository.findById(43L)).thenReturn(Optional.of(officialOpen));
+        when(chatRedisService.getRoomUserIds(43L)).thenReturn(java.util.Set.of());
+        when(chatRoomMemberRepository.countByChatRoomAndStatus(officialOpen, ChatMemberStatus.JOINED)).thenReturn(11);
+        when(chatRoomMemberRepository.findAllByChatRoomAndStatus(officialOpen, ChatMemberStatus.JOINED)).thenReturn(List.of());
+
+        kr.inuappcenterportal.inuportal.domain.chat.dto.ChatMessageResponseDto sent =
+                chatRoomService.sendOfficialAdminMessage(43L, "개강 안내입니다.", true, 3L);
+
+        assertThat(sent.getSenderNickname()).isEqualTo("INTIP 운영자");
+        assertThat(sent.getSenderHash()).isEqualTo("OFFICIAL_ADMIN");
+        assertThat(sent.getSenderChatRoomMemberId()).isNull();
+        assertThat(sent.getContent()).isEqualTo("개강 안내입니다.");
+        assertThat(officialOpen.getPinnedMessageContent()).isEqualTo("개강 안내입니다.");
+        assertThat(officialOpen.getPinnedMessageSender()).isEqualTo("INTIP 운영자");
+
+        assertThatThrownBy(() -> chatRoomService.sendOfficialAdminMessage(43L, "사칭 시도", false, 85L))
+                .isInstanceOf(MyException.class)
+                .extracting("errorCode")
+                .isEqualTo(MyErrorCode.NOT_ADMIN);
     }
 }
