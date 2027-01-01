@@ -19,6 +19,16 @@ public interface ChatRoomMemberRepository extends JpaRepository<ChatRoomMember, 
     boolean existsByChatRoomIdAndMemberIdAndStatus(Long chatRoomId, Long memberId, ChatMemberStatus status);
     int countByChatRoom(ChatRoom chatRoom);
     List<ChatRoomMember> findAllByMemberAndStatus(Member member, ChatMemberStatus status);
+    List<ChatRoomMember> findAllByMember(Member member);
+
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM ChatRoomMember m WHERE m.member = :source AND m.chatRoom.id IN (" +
+           "SELECT tm.chatRoom.id FROM ChatRoomMember tm WHERE tm.member = :target)")
+    int deleteConflictingBySourceAndTarget(@Param("source") Member source, @Param("target") Member target);
+
+    @Modifying(flushAutomatically = true)
+    @Query("UPDATE ChatRoomMember m SET m.member = :target WHERE m.member = :source")
+    int transferMember(@Param("source") Member source, @Param("target") Member target);
     List<ChatRoomMember> findAllByChatRoom(ChatRoom chatRoom);
     List<ChatRoomMember> findAllByChatRoomAndStatus(ChatRoom chatRoom, ChatMemberStatus status);
     List<ChatRoomMember> findAllByChatRoomAndMemberIdIn(ChatRoom chatRoom, Collection<Long> memberIds);

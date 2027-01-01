@@ -2,8 +2,10 @@ package kr.inuappcenterportal.inuportal.domain.chat.repository;
 
 import jakarta.persistence.LockModeType;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoom;
+import kr.inuappcenterportal.inuportal.domain.member.model.Member;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -28,4 +30,8 @@ public interface ChatRoomRepository extends JpaRepository<ChatRoom, Long> {
            ") " +
            "ORDER BY r.createDate DESC")
     Page<ChatRoom> findOpenChatRooms(@Param("search") String search, Pageable pageable);
+
+    @Modifying(flushAutomatically = true)
+    @Query("UPDATE ChatRoom r SET r.creator = :target WHERE r.creator = :source")
+    int transferCreator(@Param("source") Member source, @Param("target") Member target);
 }

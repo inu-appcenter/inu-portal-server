@@ -101,10 +101,15 @@ public class ChatRoomAutoJoinRule extends BaseTimeEntity {
             case ALL -> true;
             case FRESHMAN -> member.getMemberType() == MemberType.FRESHMAN;
             case ADMISSION_YEAR -> {
-                if (this.targetValue == null || member.getStudentId() == null) {
+                if (this.targetValue == null) {
                     yield false;
                 }
-                yield member.getStudentId().length() >= 4
+                if (member.getMemberType() == MemberType.FRESHMAN) {
+                    yield member.getFreshmanExpiresAt() != null
+                            && this.targetValue.equals(String.valueOf(member.getFreshmanExpiresAt().getYear()));
+                }
+                yield member.getStudentId() != null
+                        && member.getStudentId().length() >= 4
                         && member.getStudentId().startsWith(this.targetValue);
             }
             case SCHOOL_DEPARTMENT -> {
