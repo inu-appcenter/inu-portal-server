@@ -42,6 +42,13 @@ public interface ChatRoomMemberRepository extends JpaRepository<ChatRoomMember, 
     List<Long> findSortedLastReadMessageIdsByChatRoomAndStatus(@Param("chatRoom") ChatRoom chatRoom,
                                                                @Param("status") ChatMemberStatus status);
 
+    @Query("""
+            select m.member.id
+            from ChatRoomMember m
+            where m.chatRoom.id = :roomId
+            """)
+    java.util.Set<Long> findMemberIdsByChatRoomId(@Param("roomId") Long roomId);
+
     @Modifying(clearAutomatically = true)
     @Query("UPDATE ChatRoomMember m SET m.lastReadMessageId = :messageId " +
            "WHERE m.chatRoom = :chatRoom AND m.member.id IN :memberIds AND m.status = 'JOINED'")
