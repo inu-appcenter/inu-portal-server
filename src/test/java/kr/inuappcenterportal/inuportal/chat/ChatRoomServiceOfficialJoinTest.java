@@ -5,6 +5,7 @@ import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatMessage;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoom;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoomAutoJoinRule;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoomMember;
+import kr.inuappcenterportal.inuportal.domain.chat.dto.ChatRoomCreateRequestDto;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.ChatRoomDelegateRequestDto;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.ChatRoomMemberResponseDto;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.ChatRoomResponseDto;
@@ -590,5 +591,24 @@ class ChatRoomServiceOfficialJoinTest {
         assertThat(res).hasSize(2);
         assertThat(res.get(0).getSenderNickname()).isEqualTo("알림");
         assertThat(res.get(1).getSenderNickname()).isEqualTo("인천대 학생");
+    }
+
+    @Test
+    @DisplayName("일반 오픈채팅방 생성 시 REAL_NAME(실명) 모드는 INVALID_INPUT으로 거부된다")
+    void createChatRoom_blocksRealNameForOpenRoom() {
+        Member creator = Member.builder().studentId("20260001").roles(List.of("ROLE_USER")).build();
+        ReflectionTestUtils.setField(creator, "id", 1L);
+
+        ChatRoomCreateRequestDto req = new ChatRoomCreateRequestDto();
+        ReflectionTestUtils.setField(req, "title", "실명 오픈방");
+        ReflectionTestUtils.setField(req, "type", ChatRoomType.OPEN);
+        ReflectionTestUtils.setField(req, "identityMode", ChatIdentityMode.REAL_NAME);
+
+        when(memberRepository.findById(1L)).thenReturn(Optional.of(creator));
+
+        assertThatThrownBy(() -> chatRoomService.createChatRoom(req, null, 1L))
+                .isInstanceOf(MyException.class)
+                .extracting("errorCode")
+                .isEqualTo(MyErrorCode.INVALID_INPUT);
     }
 }

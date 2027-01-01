@@ -22,7 +22,7 @@ public class AdminChatRoomPresetRequestDto {
     // FRESHMAN_YEAR일 때 필수, ALL_COLLEGES/ALL_DEPARTMENTS일 때는 선택(입학년도 교집합 필터)
     private Integer admissionYear;
 
-    private ChatIdentityMode identityMode = ChatIdentityMode.REAL_NAME;
+    private ChatIdentityMode identityMode = ChatIdentityMode.NICKNAME;
 
     private Integer maxCapacity;
 
