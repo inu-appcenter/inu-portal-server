@@ -24,6 +24,24 @@ public interface ChatRoomMemberRepository extends JpaRepository<ChatRoomMember, 
     int countByChatRoomAndStatus(ChatRoom chatRoom, ChatMemberStatus status);
     long countByChatRoomAndLastReadMessageIdLessThan(ChatRoom chatRoom, Long messageId);
 
+    @Query("""
+            select m.chatRoom.id, count(m)
+            from ChatRoomMember m
+            where m.chatRoom.id in :roomIds and m.status = :status
+            group by m.chatRoom.id
+            """)
+    List<Object[]> countParticipantsByRoomIds(@Param("roomIds") Collection<Long> roomIds,
+                                              @Param("status") ChatMemberStatus status);
+
+    @Query("""
+            select m.lastReadMessageId
+            from ChatRoomMember m
+            where m.chatRoom = :chatRoom and m.status = :status
+            order by m.lastReadMessageId asc
+            """)
+    List<Long> findSortedLastReadMessageIdsByChatRoomAndStatus(@Param("chatRoom") ChatRoom chatRoom,
+                                                               @Param("status") ChatMemberStatus status);
+
     @Modifying(clearAutomatically = true)
     @Query("UPDATE ChatRoomMember m SET m.lastReadMessageId = :messageId " +
            "WHERE m.chatRoom = :chatRoom AND m.member.id IN :memberIds AND m.status = 'JOINED'")
