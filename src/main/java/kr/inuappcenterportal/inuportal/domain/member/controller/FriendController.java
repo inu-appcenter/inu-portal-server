@@ -5,6 +5,7 @@ import kr.inuappcenterportal.inuportal.domain.member.dto.FriendInviteCodeRespons
 import kr.inuappcenterportal.inuportal.domain.member.dto.FriendInvitePreviewResponseDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.FriendRequestDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.FriendResponseDto;
+import kr.inuappcenterportal.inuportal.domain.member.dto.FriendSearchCandidateResponseDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.FriendAliasRequestDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.MemberProfileResponseDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.NearbyFriendResponseDto;
@@ -50,6 +51,14 @@ public class FriendController implements FriendApiSpecification {
     public ResponseEntity<ResponseDto<FriendResponseDto>> searchFriend(@RequestParam String nickname, @AuthenticationPrincipal UserDetails userDetails) {
         Long memberId = Long.parseLong(userDetails.getUsername());
         return ResponseEntity.ok(ResponseDto.of(friendService.searchMemberByNickname(memberId, nickname)));
+    }
+
+    @GetMapping("/search/candidates")
+    public ResponseEntity<ResponseDto<List<FriendSearchCandidateResponseDto>>> searchFriendCandidates(
+            @RequestParam String query,
+            @AuthenticationPrincipal UserDetails userDetails) {
+        Long memberId = Long.parseLong(userDetails.getUsername());
+        return ResponseEntity.ok(ResponseDto.of(friendService.searchFriendCandidates(memberId, query)));
     }
 
     @PostMapping("/{friendId}/accept")

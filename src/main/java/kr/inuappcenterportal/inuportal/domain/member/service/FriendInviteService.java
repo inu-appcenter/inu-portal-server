@@ -87,8 +87,10 @@ public class FriendInviteService {
         Member owner = findActiveCode(code).getMember();
 
         return FriendInvitePreviewResponseDto.builder()
-                .nickname(owner.getNickname())
+                .nickname(owner.getDisplayName())
+                .realName(owner.getDisplayName())
                 .studentId(owner.getMaskedStudentId())
+                .department(owner.getResolvedDepartmentName())
                 .fireId(owner.getFireId())
                 .build();
     }
@@ -126,7 +128,7 @@ public class FriendInviteService {
 
         fcmAsyncService.sendAsyncTrackedNotification(
                 List.of(owner.getId()),
-                accepter.getNickname() + "님과 친구가 되었어요.",
+                accepter.getDisplayName() + "님과 친구가 되었어요.",
                 "친구의 시간표를 확인하거나 반가운 인사를 건네보세요!",
                 FcmMessageType.FRIEND,
                 friend.getId(),
@@ -135,8 +137,10 @@ public class FriendInviteService {
         return FriendResponseDto.builder()
                 .friendId(friend.getId())
                 .friendMemberId(owner.getId())
-                .nickname(owner.getNickname())
+                .nickname(owner.getDisplayName())
+                .realName(owner.getDisplayName())
                 .studentId(owner.getMaskedStudentId())
+                .department(owner.getResolvedDepartmentName())
                 .fireId(owner.getFireId())
                 .build();
     }

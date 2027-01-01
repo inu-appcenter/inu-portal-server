@@ -5,9 +5,11 @@ import kr.inuappcenterportal.inuportal.domain.firebase.service.FcmAsyncService;
 import kr.inuappcenterportal.inuportal.domain.member.dto.FriendAliasRequestDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.FriendRequestDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.FriendResponseDto;
+import kr.inuappcenterportal.inuportal.domain.member.dto.FriendSearchCandidateResponseDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.MemberProfileResponseDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.NearbyFriendResponseDto;
 import kr.inuappcenterportal.inuportal.domain.member.enums.FriendStatus;
+import kr.inuappcenterportal.inuportal.domain.member.model.Block;
 import kr.inuappcenterportal.inuportal.domain.member.model.Friend;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
 import kr.inuappcenterportal.inuportal.domain.member.repository.BlockRepository;
@@ -16,6 +18,7 @@ import kr.inuappcenterportal.inuportal.domain.member.repository.MemberRepository
 import kr.inuappcenterportal.inuportal.global.exception.ex.MyErrorCode;
 import kr.inuappcenterportal.inuportal.global.exception.ex.MyException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -24,7 +27,11 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
@@ -41,8 +48,17 @@ public class FriendService {
         Member requester = memberRepository.findById(memberId)
                 .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
 
-        Member receiver = memberRepository.findByNicknameAndDeletedAtIsNull(requestDto.getNickname())
-                .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
+        Member receiver;
+        if (requestDto.getTargetMemberId() != null) {
+            receiver = memberRepository.findById(requestDto.getTargetMemberId())
+                    .filter(m -> !m.isWithdrawn())
+                    .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
+        } else if (requestDto.getNickname() != null && !requestDto.getNickname().isBlank()) {
+            receiver = memberRepository.findByNicknameAndDeletedAtIsNull(requestDto.getNickname())
+                    .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
+        } else {
+            throw new MyException(MyErrorCode.INVALID_INPUT);
+        }
 
         if (requester.getId().equals(receiver.getId())) {
             throw new MyException(MyErrorCode.NOT_SELF_FRIEND_REQUEST);
@@ -66,7 +82,7 @@ public class FriendService {
         friendRepository.save(friend);
         fcmAsyncService.sendAsyncTrackedNotification(
                 List.of(receiver.getId()),
-                requester.getNickname() + "님이 친구 요청을 보냈어요.",
+                requester.getDisplayName() + "님이 친구 요청을 보냈어요.",
                 "수락하고 서로의 시간표를 확인해보세요!",
                 FcmMessageType.FRIEND,
                 friend.getId(),
@@ -83,10 +99,11 @@ public class FriendService {
 
         return requests.stream().map(f -> FriendResponseDto.builder()
                 .friendId(f.getId())
-                .nickname(f.getRequester().getNickname())
+                .nickname(f.getRequester().getDisplayName())
+                .realName(f.getRequester().getDisplayName())
                 .studentId(f.getRequester().getMaskedStudentId())
                 .fireId(f.getRequester().getFireId())
-                .department(f.getRequester().getDepartment() == null ? null : f.getRequester().getDepartment().getDepartmentName())
+                .department(f.getRequester().getResolvedDepartmentName())
                 .build()
         ).collect(Collectors.toList());
     }
@@ -100,10 +117,11 @@ public class FriendService {
 
         return requests.stream().map(f -> FriendResponseDto.builder()
                 .friendId(f.getId())
-                .nickname(f.getReceiver().getNickname())
+                .nickname(f.getReceiver().getDisplayName())
+                .realName(f.getReceiver().getDisplayName())
                 .studentId(f.getReceiver().getMaskedStudentId())
                 .fireId(f.getReceiver().getFireId())
-                .department(f.getReceiver().getDepartment() == null ? null : f.getReceiver().getDepartment().getDepartmentName())
+                .department(f.getReceiver().getResolvedDepartmentName())
                 .build()
         ).collect(Collectors.toList());
     }
@@ -121,11 +139,76 @@ public class FriendService {
         }
 
         return FriendResponseDto.builder()
-                .nickname(target.getNickname())
+                .friendMemberId(target.getId())
+                .nickname(target.getDisplayName())
+                .realName(target.getDisplayName())
                 .studentId(target.getMaskedStudentId())
                 .fireId(target.getFireId())
-                .department(target.getDepartment() == null ? null : target.getDepartment().getDepartmentName())
+                .department(target.getResolvedDepartmentName())
                 .build();
+    }
+
+    @Transactional(readOnly = true)
+    public List<FriendSearchCandidateResponseDto> searchFriendCandidates(Long memberId, String query) {
+        if (query == null || query.isBlank()) {
+            return List.of();
+        }
+        String trimmedQuery = query.trim();
+        Member requester = memberRepository.findById(memberId)
+                .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
+
+        List<Member> candidates = memberRepository.searchFriendCandidates(
+                trimmedQuery, requester.getId(), PageRequest.of(0, 30));
+        if (candidates.isEmpty()) {
+            return List.of();
+        }
+
+        Set<Long> blockedIds = new HashSet<>();
+        for (Block b : blockRepository.findAllByBlocker(requester)) {
+            blockedIds.add(b.getBlocked().getId());
+        }
+        List<Member> visibleCandidates = candidates.stream()
+                .filter(c -> !blockedIds.contains(c.getId()))
+                .filter(c -> !blockRepository.existsByBlockerAndBlocked(c, requester))
+                .toList();
+        if (visibleCandidates.isEmpty()) {
+            return List.of();
+        }
+
+        List<Long> candidateIds = visibleCandidates.stream().map(Member::getId).toList();
+        Map<Long, Friend> friendByTargetId = new HashMap<>();
+        for (Friend f : friendRepository.findFriendshipsWithTargets(requester.getId(), candidateIds, FriendStatus.ACCEPTED)) {
+            Long otherId = f.getRequester().getId().equals(requester.getId()) ? f.getReceiver().getId() : f.getRequester().getId();
+            friendByTargetId.put(otherId, f);
+        }
+        for (Friend f : friendRepository.findFriendshipsWithTargets(requester.getId(), candidateIds, FriendStatus.PENDING)) {
+            Long otherId = f.getRequester().getId().equals(requester.getId()) ? f.getReceiver().getId() : f.getRequester().getId();
+            friendByTargetId.putIfAbsent(otherId, f);
+        }
+
+        return visibleCandidates.stream().map(target -> {
+            Friend f = friendByTargetId.get(target.getId());
+            String friendStatus = "NONE";
+            Long friendId = null;
+            if (f != null) {
+                friendId = f.getId();
+                if (f.getStatus() == FriendStatus.ACCEPTED) {
+                    friendStatus = "ACCEPTED";
+                } else {
+                    friendStatus = f.getRequester().getId().equals(requester.getId()) ? "PENDING" : "RECEIVED";
+                }
+            }
+            return FriendSearchCandidateResponseDto.builder()
+                    .memberId(target.getId())
+                    .realName(target.getDisplayName())
+                    .nickname(target.getDisplayName())
+                    .studentId(target.getMaskedStudentId())
+                    .department(target.getResolvedDepartmentName())
+                    .fireId(target.getFireId())
+                    .friendStatus(friendStatus)
+                    .friendId(friendId)
+                    .build();
+        }).toList();
     }
 
     @Transactional
@@ -147,12 +230,12 @@ public class FriendService {
         }
 
         Long requesterId = friend.getRequester().getId();
-        String receiverNickname = friend.getReceiver().getNickname();
+        String receiverDisplayName = friend.getReceiver().getDisplayName();
         // 커밋된 뒤에 보낸다. 비동기 발송은 별도 스레드·트랜잭션이라, 바로 호출하면 이 수락이
         // 롤백돼도 알림이 나간다.
         runAfterCommit(() -> fcmAsyncService.sendAsyncTrackedNotification(
                 List.of(requesterId),
-                receiverNickname + "님이 친구 요청을 수락했어요.",
+                receiverDisplayName + "님이 친구 요청을 수락했어요.",
                 "친구의 시간표를 확인하거나 반가운 인사를 건네보세요!",
                 FcmMessageType.FRIEND,
                 friendId,
@@ -228,22 +311,24 @@ public class FriendService {
         List<FriendResponseDto> list = sent.stream().map(f -> FriendResponseDto.builder()
                 .friendId(f.getId())
                 .friendMemberId(f.getReceiver().getId())
-                .nickname(f.getReceiver().getNickname())
+                .nickname(f.getReceiver().getDisplayName())
+                .realName(f.getReceiver().getDisplayName())
                 .studentId(f.getReceiver().getMaskedStudentId())
                 .fireId(f.getReceiver().getFireId())
                 .friendAlias(f.getRequesterAlias())
-                .department(f.getReceiver().getDepartment() == null ? null : f.getReceiver().getDepartment().getDepartmentName())
+                .department(f.getReceiver().getResolvedDepartmentName())
                 .build()
         ).collect(Collectors.toList());
 
         list.addAll(received.stream().map(f -> FriendResponseDto.builder()
                 .friendId(f.getId())
                 .friendMemberId(f.getRequester().getId())
-                .nickname(f.getRequester().getNickname())
+                .nickname(f.getRequester().getDisplayName())
+                .realName(f.getRequester().getDisplayName())
                 .studentId(f.getRequester().getMaskedStudentId())
                 .fireId(f.getRequester().getFireId())
                 .friendAlias(f.getReceiverAlias())
-                .department(f.getRequester().getDepartment() == null ? null : f.getRequester().getDepartment().getDepartmentName())
+                .department(f.getRequester().getResolvedDepartmentName())
                 .build()
         ).collect(Collectors.toList()));
 
@@ -304,9 +389,11 @@ public class FriendService {
 
         return MemberProfileResponseDto.builder()
                 .memberId(target.getId())
-                .nickname(target.getNickname())
+                .nickname(target.getDisplayName())
+                .realName(target.getDisplayName())
                 .fireId(target.getFireId())
                 .department(target.getDepartment())
+                .departmentName(target.getResolvedDepartmentName())
                 .maskedStudentId(target.getMaskedStudentId())
                 .friendStatus("ACCEPTED")
                 .friendAlias(friendAlias)
@@ -386,8 +473,10 @@ public class FriendService {
             if (distanceMeters <= effectiveRadius) {
                 result.add(NearbyFriendResponseDto.builder()
                         .memberId(candidate.getId())
-                        .nickname(candidate.getNickname())
+                        .nickname(candidate.getDisplayName())
+                        .realName(candidate.getDisplayName())
                         .studentId(candidate.getMaskedStudentId())
+                        .department(candidate.getResolvedDepartmentName())
                         .fireId(candidate.getFireId())
                         .distanceMeters(distanceMeters)
                         .build());

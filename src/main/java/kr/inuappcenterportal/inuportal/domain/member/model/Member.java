@@ -214,6 +214,14 @@ public class Member implements UserDetails {
         return this.realName != null ? this.realName : this.nickname;
     }
 
+    // 통합 학과명: 신형 schoolDepartment 우선, 없으면 구형 department 폴백
+    public String getResolvedDepartmentName() {
+        if (this.schoolDepartment != null && this.schoolDepartment.getName() != null && !this.schoolDepartment.getName().isBlank()) {
+            return this.schoolDepartment.getName();
+        }
+        return this.department != null ? this.department.getDepartmentName() : null;
+    }
+
     // 닉네임이 가입 때 정해진 학번 그대로이고 실명도 없으면, 앱이 이름 설정 화면으로 한 번 보낸다.
     public boolean needsRealName() {
         return this.realName == null && this.nickname != null && this.nickname.equals(this.studentId);

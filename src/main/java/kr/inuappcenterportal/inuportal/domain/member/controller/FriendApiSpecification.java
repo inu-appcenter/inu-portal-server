@@ -10,6 +10,7 @@ import kr.inuappcenterportal.inuportal.domain.member.dto.FriendInviteCodeRespons
 import kr.inuappcenterportal.inuportal.domain.member.dto.FriendInvitePreviewResponseDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.FriendRequestDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.FriendResponseDto;
+import kr.inuappcenterportal.inuportal.domain.member.dto.FriendSearchCandidateResponseDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.MemberProfileResponseDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.NearbyFriendResponseDto;
 import kr.inuappcenterportal.inuportal.global.dto.ResponseDto;
@@ -38,6 +39,10 @@ public interface FriendApiSpecification {
     @Operation(summary = "친구 검색 (닉네임 기반)")
     @SecurityRequirement(name = "Auth")
     ResponseEntity<ResponseDto<FriendResponseDto>> searchFriend(@RequestParam String nickname, @Parameter(hidden = true) @AuthenticationPrincipal UserDetails userDetails);
+
+    @Operation(summary = "친구 후보 검색 (실명/닉네임 동명이인 지원)")
+    @SecurityRequirement(name = "Auth")
+    ResponseEntity<ResponseDto<List<FriendSearchCandidateResponseDto>>> searchFriendCandidates(@RequestParam String query, @Parameter(hidden = true) @AuthenticationPrincipal UserDetails userDetails);
 
     @Operation(summary = "친구 요청 수락")
     @SecurityRequirement(name = "Auth")

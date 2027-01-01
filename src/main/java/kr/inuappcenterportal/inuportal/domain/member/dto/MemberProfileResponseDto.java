@@ -14,10 +14,14 @@ public class MemberProfileResponseDto {
     private Long memberId;
     @Schema(description = "닉네임")
     private String nickname;
+    @Schema(description = "실명 (미등록 시 폴백 가능)")
+    private String realName;
     @Schema(description = "프로필 이미지 번호")
     private Long fireId;
     @Schema(description = "학과")
     private Department department;
+    @Schema(description = "통합 학과명 (한국어)")
+    private String departmentName;
     @Schema(description = "마스킹된 학번")
     private String maskedStudentId;
     @Schema(description = "친구 상태 (NONE, PENDING, RECEIVED, ACCEPTED)")
