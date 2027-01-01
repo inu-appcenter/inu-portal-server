@@ -10,7 +10,13 @@ import lombok.NoArgsConstructor;
 @Entity
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
-@Table(name = "block")
+@Table(
+        name = "block",
+        uniqueConstraints = @UniqueConstraint(
+                name = "uk_block_blocker_blocked",
+                columnNames = {"blocker_id", "blocked_id"}
+        )
+)
 public class Block extends BaseTimeEntity {
 
     @Id

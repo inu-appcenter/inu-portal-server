@@ -8,17 +8,24 @@ import lombok.AccessLevel;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.springframework.data.domain.Persistable;
 
 import java.time.LocalDateTime;
 
 @Entity
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
-@Table(name = "chat_message")
-public class ChatMessage extends BaseTimeEntity {
+@Table(name = "chat_message", indexes = {
+        @Index(name = "idx_chat_message_room_id", columnList = "chat_room_id, id"),
+        @Index(name = "idx_chat_message_room_create_date", columnList = "chat_room_id, create_date")
+})
+public class ChatMessage extends BaseTimeEntity implements Persistable<Long> {
 
     @Id
     private Long id;
+
+    @Transient
+    private boolean isNew = true;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "chat_room_id", nullable = false)
@@ -56,5 +63,16 @@ public class ChatMessage extends BaseTimeEntity {
         this.extraData = extraData;
         this.createDate = createDate;
         this.modifiedDate = modifiedDate;
+    }
+
+    @Override
+    public boolean isNew() {
+        return this.isNew;
+    }
+
+    @PostLoad
+    @PostPersist
+    void markNotNew() {
+        this.isNew = false;
     }
 }

@@ -1,6 +1,7 @@
 package kr.inuappcenterportal.inuportal.domain.member.service;
 
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoomMember;
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatMemberStatus;
 import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatRoomMemberRepository;
 import kr.inuappcenterportal.inuportal.domain.member.dto.BlockResponseDto;
 import kr.inuappcenterportal.inuportal.domain.member.model.Block;
@@ -97,6 +98,12 @@ public class BlockService {
         ChatRoomMember targetChatMember = chatRoomMemberRepository.findById(chatRoomMemberId)
                 .orElseThrow(() -> new MyException(MyErrorCode.NOT_CHATROOM_MEMBER));
 
+        boolean isSameRoomJoined = chatRoomMemberRepository.existsByChatRoomIdAndMemberIdAndStatus(
+                targetChatMember.getChatRoom().getId(), memberId, ChatMemberStatus.JOINED);
+        if (!isSameRoomJoined) {
+            throw new MyException(MyErrorCode.NOT_CHATROOM_MEMBER);
+        }
+
         Member blocked = targetChatMember.getMember();
         if (blocked == null) {
             throw new MyException(MyErrorCode.USER_NOT_FOUND);
@@ -145,7 +152,7 @@ public class BlockService {
                         .blockId(b.getId())
                         .blockedMemberId(b.getBlocked().getId())
                         .nickname(b.getBlocked().getNickname())
-                        .studentId(b.getBlocked().getStudentId())
+                        .studentId(b.getBlocked().getMaskedStudentId())
                         .build())
                 .collect(Collectors.toList());
     }
