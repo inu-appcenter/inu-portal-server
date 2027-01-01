@@ -16,6 +16,7 @@ import kr.inuappcenterportal.inuportal.domain.scrap.repository.ScrapRepository;
 import kr.inuappcenterportal.inuportal.domain.mockRegistration.repository.MockEnrollmentRepository;
 import kr.inuappcenterportal.inuportal.domain.mockRegistration.repository.MockWatchlistRepository;
 
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatNotificationMode;
 import kr.inuappcenterportal.inuportal.domain.chat.service.FreshmanChatDataTransferService;
 import kr.inuappcenterportal.inuportal.domain.member.event.MemberAffiliationChangedEvent;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
@@ -411,6 +412,13 @@ public class MemberService {
         Member member = findMemberById(memberId);
         member.setChatPushEnabled(enabled);
         return Boolean.TRUE.equals(member.getChatPushEnabled());
+    }
+
+    @Transactional
+    public ChatNotificationMode updateChatNotificationMode(Long memberId, ChatNotificationMode mode) {
+        Member member = findMemberById(memberId);
+        member.updateChatNotificationMode(mode);
+        return member.getResolvedChatNotificationMode();
     }
 
     @Transactional

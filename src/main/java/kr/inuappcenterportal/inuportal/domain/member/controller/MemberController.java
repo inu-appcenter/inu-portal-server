@@ -3,6 +3,8 @@ package kr.inuappcenterportal.inuportal.domain.member.controller;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
+import kr.inuappcenterportal.inuportal.domain.chat.dto.ChatNotificationModeRequestDto;
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatNotificationMode;
 import kr.inuappcenterportal.inuportal.domain.member.dto.LoginDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.FreshmanLoginDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.OnboardingRequestDto;
@@ -139,6 +141,14 @@ public class MemberController implements MemberApiSpecification {
     public ResponseEntity<ResponseDto<Boolean>> toggleChatPush(@AuthenticationPrincipal Member member) {
         boolean isEnabled = memberService.toggleChatPush(member.getId());
         return ResponseEntity.ok(ResponseDto.of(isEnabled, "전체 채팅 알림 설정이 " + (isEnabled ? "켜졌습니다" : "꺼졌습니다")));
+    }
+
+    @PatchMapping("/push-setting/chat/mode")
+    public ResponseEntity<ResponseDto<ChatNotificationMode>> updateChatNotificationMode(
+            @AuthenticationPrincipal Member member,
+            @Valid @RequestBody ChatNotificationModeRequestDto requestDto) {
+        ChatNotificationMode updatedMode = memberService.updateChatNotificationMode(member.getId(), requestDto.getMode());
+        return ResponseEntity.ok(ResponseDto.of(updatedMode, "전체 채팅 알림 모드가 변경되었습니다."));
     }
 
     @PatchMapping("/nearby-visibility")

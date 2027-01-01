@@ -2,6 +2,7 @@ package kr.inuappcenterportal.inuportal.domain.chat.domain;
 
 import jakarta.persistence.*;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatMemberStatus;
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatNotificationMode;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
 import kr.inuappcenterportal.inuportal.global.model.BaseTimeEntity;
 import lombok.AccessLevel;
@@ -47,6 +48,10 @@ public class ChatRoomMember extends BaseTimeEntity {
     @Column(name = "push_enabled")
     private Boolean pushEnabled = true;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "notification_mode", length = 16)
+    private ChatNotificationMode notificationMode;
+
     @Column(name = "custom_title")
     private String customTitle;
 
@@ -88,11 +93,27 @@ public class ChatRoomMember extends BaseTimeEntity {
         this.status = ChatMemberStatus.KICKED;
     }
 
+    public ChatNotificationMode getResolvedNotificationMode() {
+        if (this.notificationMode != null) {
+            return this.notificationMode;
+        }
+        return Boolean.FALSE.equals(this.pushEnabled) ? ChatNotificationMode.SILENT : ChatNotificationMode.NORMAL;
+    }
+
+    public void updateNotificationMode(ChatNotificationMode mode) {
+        ChatNotificationMode resolved = mode != null ? mode : ChatNotificationMode.NORMAL;
+        this.notificationMode = resolved;
+        this.pushEnabled = (resolved == ChatNotificationMode.NORMAL);
+    }
+
     public void togglePush() {
         if (this.pushEnabled == null) {
             this.pushEnabled = false; // 기본값이 true이므로 토글하면 false가 됨
         } else {
             this.pushEnabled = !this.pushEnabled;
         }
+        this.notificationMode = Boolean.TRUE.equals(this.pushEnabled)
+                ? ChatNotificationMode.NORMAL
+                : ChatNotificationMode.SILENT;
     }
 }
