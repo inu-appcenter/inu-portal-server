@@ -2,6 +2,7 @@ package kr.inuappcenterportal.inuportal.domain.chat.dto;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatIdentityMode;
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatNotificationMode;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomType;
 import lombok.Builder;
 import lombok.Getter;
@@ -29,9 +30,10 @@ public class MyChatRoomResponseDto {
     private String thumbnailUrl; // 채팅방 썸네일 URL
     private String friendAlias; // 상대방이 친구일 경우 지정된 별명
     private boolean pushEnabled; // 채팅방 알림 켜짐 여부
+    private ChatNotificationMode notificationMode; // 채팅방 알림 모드 (NORMAL, SILENT, OFF)
 
     @Builder
-    public MyChatRoomResponseDto(Long roomId, String title, ChatRoomType type, ChatIdentityMode identityMode, String lastMessage, LocalDateTime lastMessageTime, long unreadCount, String senderName, Long senderProfileImageNumber, List<Long> participantProfileImageNumbers, boolean isOwner, boolean isOfficial, boolean joinClosed, int currentParticipants, String thumbnailUrl, String friendAlias, boolean pushEnabled) {
+    public MyChatRoomResponseDto(Long roomId, String title, ChatRoomType type, ChatIdentityMode identityMode, String lastMessage, LocalDateTime lastMessageTime, long unreadCount, String senderName, Long senderProfileImageNumber, List<Long> participantProfileImageNumbers, boolean isOwner, boolean isOfficial, boolean joinClosed, int currentParticipants, String thumbnailUrl, String friendAlias, boolean pushEnabled, ChatNotificationMode notificationMode) {
         this.roomId = roomId;
         this.title = title;
         this.type = type;
@@ -48,6 +50,9 @@ public class MyChatRoomResponseDto {
         this.currentParticipants = currentParticipants;
         this.thumbnailUrl = thumbnailUrl;
         this.friendAlias = friendAlias;
-        this.pushEnabled = pushEnabled;
+        this.notificationMode = notificationMode != null
+                ? notificationMode
+                : (pushEnabled ? ChatNotificationMode.NORMAL : ChatNotificationMode.SILENT);
+        this.pushEnabled = (this.notificationMode == ChatNotificationMode.NORMAL);
     }
 }

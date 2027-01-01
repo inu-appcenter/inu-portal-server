@@ -1,5 +1,6 @@
 package kr.inuappcenterportal.inuportal.domain.member.model;
 
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatNotificationMode;
 import kr.inuappcenterportal.inuportal.domain.member.enums.MemberType;
 import kr.inuappcenterportal.inuportal.domain.member.enums.RealNameSource;
 import kr.inuappcenterportal.inuportal.domain.member.enums.SignupSource;
@@ -119,6 +120,10 @@ public class Member implements UserDetails {
 
     @Column(name = "chat_push_enabled")
     private Boolean chatPushEnabled = true;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "chat_notification_mode", length = 16)
+    private ChatNotificationMode chatNotificationMode;
 
     @Column(name = "nearby_visibility")
     private Boolean nearbyVisibility = false;
@@ -266,17 +271,37 @@ public class Member implements UserDetails {
         return !this.lastSeenAt.isAfter(now.minusMinutes(thresholdMinutes));
     }
 
+    public ChatNotificationMode getResolvedChatNotificationMode() {
+        if (this.chatNotificationMode != null) {
+            return this.chatNotificationMode;
+        }
+        return Boolean.FALSE.equals(this.chatPushEnabled) ? ChatNotificationMode.OFF : ChatNotificationMode.NORMAL;
+    }
+
+    public void updateChatNotificationMode(ChatNotificationMode mode) {
+        ChatNotificationMode resolved = mode != null ? mode : ChatNotificationMode.NORMAL;
+        this.chatNotificationMode = resolved;
+        this.chatPushEnabled = (resolved != ChatNotificationMode.OFF);
+        touchProfileModifiedAt();
+    }
+
     public void toggleChatPush() {
         if (this.chatPushEnabled == null) {
             this.chatPushEnabled = false; // 기본값이 true이므로 토글하면 false
         } else {
             this.chatPushEnabled = !this.chatPushEnabled;
         }
+        this.chatNotificationMode = Boolean.TRUE.equals(this.chatPushEnabled)
+                ? ChatNotificationMode.NORMAL
+                : ChatNotificationMode.OFF;
         touchProfileModifiedAt();
     }
 
     public void setChatPushEnabled(Boolean chatPushEnabled) {
         this.chatPushEnabled = chatPushEnabled;
+        this.chatNotificationMode = Boolean.FALSE.equals(chatPushEnabled)
+                ? ChatNotificationMode.OFF
+                : ChatNotificationMode.NORMAL;
         touchProfileModifiedAt();
     }
 
@@ -308,6 +333,7 @@ public class Member implements UserDetails {
         this.department = null;
         this.schoolDepartment = null;
         this.chatPushEnabled = false;
+        this.chatNotificationMode = ChatNotificationMode.OFF;
         this.nearbyVisibility = false;
         this.latitude = null;
         this.longitude = null;

@@ -7,6 +7,7 @@ import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoom;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoomMember;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatIdentityMode;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatMemberStatus;
+import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatNotificationMode;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomStatus;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomType;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.MessageType;
@@ -25,6 +26,7 @@ import kr.inuappcenterportal.inuportal.domain.member.repository.FriendRepository
 import kr.inuappcenterportal.inuportal.domain.member.repository.MemberRepository;
 import kr.inuappcenterportal.inuportal.global.exception.ex.MyErrorCode;
 import kr.inuappcenterportal.inuportal.global.exception.ex.MyException;
+import kr.inuappcenterportal.inuportal.domain.firebase.dto.ChatPushPayload;
 import kr.inuappcenterportal.inuportal.domain.firebase.service.FcmAsyncService;
 import kr.inuappcenterportal.inuportal.domain.image.service.ImageService;
 import io.hypersistence.tsid.TSID;
@@ -659,6 +661,7 @@ public class ChatRoomService {
                             .thumbnailUrl(room.getThumbnailUrl())
                             .friendAlias(friendAlias)
                             .pushEnabled(pushEnabled)
+                            .notificationMode(m.getResolvedNotificationMode())
                             .build();
                 })
                 .sorted(Comparator.comparing(MyChatRoomResponseDto::getLastMessageTime, Comparator.reverseOrder()))
@@ -1329,6 +1332,7 @@ public class ChatRoomService {
                 .isOfficial(chatRoom.isOfficial())
                 .joinClosed(chatRoom.isJoinClosed())
                 .pushEnabled(chatRoomMember.getPushEnabled() != null ? chatRoomMember.getPushEnabled() : true)
+                .notificationMode(chatRoomMember.getResolvedNotificationMode())
                 .friendAlias(friendAlias)
                 .pinnedNotice(ChatPinnedNoticeDto.from(chatRoom))
                 .messages(messages)
@@ -1748,32 +1752,44 @@ public class ChatRoomService {
                 .build();
     }
 
+    private record PushGroupKey(
+            String title,
+            String body,
+            String senderName,
+            boolean isMuted,
+            Integer badgeCount
+    ) {
+    }
+
     private void sendChatNotification(ChatRoom room, Member sender, String senderNickname, String content) {
         // 1. 현재 방에 접속 중인 사용자 ID 목록 가져오기
         Set<String> activeUserIds = chatRedisService.getRoomUserIds(room.getId());
 
-        // 2. 알림 대상 멤버 전체 필터링 (참여 중인 멤버 중 발신자 제외, 현재 접속자 제외, 멤버 전역 알림 허용 여부 확인)
+        // 2. 알림 대상 멤버 전체 필터링 (발신자 제외, 현재 접속자 제외, 전역+방별 실효 모드가 OFF인 멤버 제외)
         List<ChatRoomMember> joinedMembers = chatRoomMemberRepository.findAllByChatRoomAndStatus(room,
                 ChatMemberStatus.JOINED);
 
         List<ChatRoomMember> eligibleMembers = joinedMembers.stream()
-                .filter(m -> m.getMember().getChatPushEnabled() != null ? m.getMember().getChatPushEnabled() : true)
                 .filter(m -> !m.getMember().getId().equals(sender.getId())) // 발신자 제외
                 .filter(m -> !activeUserIds.contains(String.valueOf(m.getMember().getId()))) // 현재 접속자 제외
+                .filter(m -> ChatNotificationMode.resolveEffective(
+                        m.getMember().getResolvedChatNotificationMode(),
+                        m.getResolvedNotificationMode()
+                ) != ChatNotificationMode.OFF)
                 .toList();
 
         if (eligibleMembers.isEmpty()) {
             return;
         }
 
-
-        // 3. 커스텀 닉네임(친구 별칭) 적용 및 무음 알림 여부에 따른 분할 그룹 구성
+        // 3. 커스텀 닉네임(친구 별칭) 적용 및 iOS 배지 수 배치 조회
         //    개인 비익명/비공식 방에서만 대상 멤버 전체에 대해 친구 관계를 1회 일괄 조회 (N+1 제거)
+        List<Long> recipientIds = eligibleMembers.stream()
+                .map(m -> m.getMember().getId())
+                .toList();
+
         Map<Long, String> aliasByRecipientId = Collections.emptyMap();
         if (room.getType() == ChatRoomType.PERSONAL && !room.isAnonymous() && !room.isOfficial()) {
-            List<Long> recipientIds = eligibleMembers.stream()
-                    .map(m -> m.getMember().getId())
-                    .toList();
             List<Friend> friendships = friendRepository.findFriendshipsWithTargets(
                     sender.getId(), recipientIds, FriendStatus.ACCEPTED);
             Map<Long, String> tempAliasMap = new HashMap<>();
@@ -1791,29 +1807,49 @@ public class ChatRoomService {
             aliasByRecipientId = tempAliasMap;
         }
 
-        Map<String, List<Long>> pushGroup = new HashMap<>();
+        // 대규모 오픈방 DB 부하 방지를 위해 수신자가 100명 이하일 때만 배지 카운트를 배치 집계한다.
+        Map<Long, Integer> badgeCountByMemberId = Collections.emptyMap();
+        if (eligibleMembers.size() <= 100) {
+            List<Object[]> unreadRows = chatMessageRepository.countTotalUnreadByMemberIds(recipientIds);
+            if (unreadRows != null && !unreadRows.isEmpty()) {
+                Map<Long, Integer> tempBadgeMap = new HashMap<>();
+                for (Object[] row : unreadRows) {
+                    if (row != null && row.length >= 2 && row[0] instanceof Number memberIdNum && row[1] instanceof Number countNum) {
+                        tempBadgeMap.put(memberIdNum.longValue(), countNum.intValue());
+                    }
+                }
+                badgeCountByMemberId = tempBadgeMap;
+            }
+        }
+
+        boolean isOfficialPersonal = room.isOfficial() && room.getType() == ChatRoomType.PERSONAL;
+        boolean isDirectPersonal = room.getType() == ChatRoomType.PERSONAL && joinedMembers.size() == 2;
+        boolean isGroup = !isOfficialPersonal && !isDirectPersonal;
+        long sentAt = System.currentTimeMillis();
+
+        Map<PushGroupKey, List<Long>> pushGroup = new HashMap<>();
 
         for (ChatRoomMember m : eligibleMembers) {
-            String resolvedName = aliasByRecipientId.getOrDefault(m.getMember().getId(), senderNickname);
+            Long recipientId = m.getMember().getId();
+            String resolvedName = aliasByRecipientId.getOrDefault(recipientId, senderNickname);
+            String resolvedSenderName = isOfficialPersonal ? "INTIP 운영자" : resolvedName;
 
             String title;
             String body;
 
-            if (room.isOfficial() && room.getType() == ChatRoomType.PERSONAL) {
+            if (isOfficialPersonal) {
                 title = "INTIP 운영자";
                 body = content;
+            } else if (isDirectPersonal) {
+                title = resolvedName;
+                body = content;
             } else if (room.getType() == ChatRoomType.PERSONAL) {
-                if (joinedMembers.size() == 2) {
-                    title = resolvedName;
-                    body = content;
+                if (m.getCustomTitle() != null && !m.getCustomTitle().trim().isEmpty()) {
+                    title = m.getCustomTitle().trim();
                 } else {
-                    if (m.getCustomTitle() != null && !m.getCustomTitle().trim().isEmpty()) {
-                        title = m.getCustomTitle().trim();
-                    } else {
-                        title = (room.getTitle() == null || room.getTitle().isEmpty()) ? "그룹 채팅" : room.getTitle();
-                    }
-                    body = resolvedName + ": " + content;
+                    title = (room.getTitle() == null || room.getTitle().isEmpty()) ? "그룹 채팅" : room.getTitle();
                 }
+                body = resolvedName + ": " + content;
             } else {
                 if (m.getCustomTitle() != null && !m.getCustomTitle().trim().isEmpty()) {
                     title = m.getCustomTitle().trim();
@@ -1823,20 +1859,33 @@ public class ChatRoomService {
                 body = resolvedName + ": " + content;
             }
 
-            boolean isMuted = m.getPushEnabled() != null && !m.getPushEnabled();
-            String key = title + "|||" + body + "|||" + isMuted;
-            pushGroup.computeIfAbsent(key, k -> new ArrayList<>()).add(m.getMember().getId());
+            ChatNotificationMode effectiveMode = ChatNotificationMode.resolveEffective(
+                    m.getMember().getResolvedChatNotificationMode(),
+                    m.getResolvedNotificationMode()
+            );
+            boolean isMuted = (effectiveMode == ChatNotificationMode.SILENT);
+            Integer badgeCount = eligibleMembers.size() <= 100
+                    ? badgeCountByMemberId.getOrDefault(recipientId, 0)
+                    : null;
+
+            PushGroupKey key = new PushGroupKey(title, body, resolvedSenderName, isMuted, badgeCount);
+            pushGroup.computeIfAbsent(key, k -> new ArrayList<>()).add(recipientId);
         }
 
         // 4. 그룹별 비동기 푸시 발송
         pushGroup.forEach((key, memberIds) -> {
-            String[] parts = key.split("\\|\\|\\|");
-            if (parts.length >= 3) {
-                String title = parts[0];
-                String body = parts[1];
-                boolean isMuted = Boolean.parseBoolean(parts[2]);
-                fcmAsyncService.sendAsyncChatNotification(memberIds, title, body, room.getId(), isMuted);
-            }
+            ChatPushPayload payload = ChatPushPayload.builder()
+                    .title(key.title())
+                    .body(key.body())
+                    .senderName(key.senderName())
+                    .rawMessage(content)
+                    .chatRoomId(room.getId())
+                    .isGroup(isGroup)
+                    .isMuted(key.isMuted())
+                    .sentAt(sentAt)
+                    .badgeCount(key.badgeCount())
+                    .build();
+            fcmAsyncService.sendAsyncChatNotification(memberIds, payload);
         });
     }
 
@@ -1876,6 +1925,19 @@ public class ChatRoomService {
 
         chatRoomMember.togglePush();
         return chatRoomMember.getPushEnabled();
+    }
+
+    @Transactional
+    public ChatNotificationMode updateRoomNotificationMode(Long roomId, Long memberId, ChatNotificationMode mode) {
+        ChatRoom room = chatRoomRepository.findById(roomId)
+                .orElseThrow(() -> new MyException(MyErrorCode.NOT_FOUND_CHATROOM));
+        Member member = memberRepository.findById(memberId)
+                .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
+
+        ChatRoomMember chatRoomMember = requireJoinedMember(room, member);
+
+        chatRoomMember.updateNotificationMode(mode);
+        return chatRoomMember.getResolvedNotificationMode();
     }
 
     @Transactional
