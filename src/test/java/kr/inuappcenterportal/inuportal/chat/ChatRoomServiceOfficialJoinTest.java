@@ -4,8 +4,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoom;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoomAutoJoinRule;
 import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoomMember;
+import kr.inuappcenterportal.inuportal.domain.chat.dto.ChatRoomDelegateRequestDto;
+import kr.inuappcenterportal.inuportal.domain.chat.dto.ChatRoomMemberResponseDto;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.ChatRoomResponseDto;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.OpenChatRoomResponseDto;
+import kr.inuappcenterportal.inuportal.domain.member.dto.MemberProfileResponseDto;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.AutoJoinTargetType;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatIdentityMode;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatMemberStatus;
@@ -46,6 +49,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -217,5 +221,221 @@ class ChatRoomServiceOfficialJoinTest {
 
         Page<OpenChatRoomResponseDto> studentPage = chatRoomService.getOpenChatRooms(6L, null, pageable);
         assertThat(studentPage.getContent()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("공식방 참여자 목록에서 운영자는 익명화(isAdmin=true, isOwner=false)되고 신입생은 입학년도, 재학생은 마스킹 학번을 반환한다")
+    void getParticipants_anonymizesOfficialAdminAndResolvesStudentIds() {
+        Member admin = Member.builder().studentId("20200018").roles(List.of("ROLE_ADMIN")).build();
+        ReflectionTestUtils.setField(admin, "id", 3L);
+        ReflectionTestUtils.setField(admin, "nickname", "관리자");
+        ReflectionTestUtils.setField(admin, "fireId", 5L);
+        Member freshman = Member.builder().studentId("intip-test-freshman-01").roles(List.of("ROLE_USER")).build();
+        ReflectionTestUtils.setField(freshman, "id", 85L);
+        ReflectionTestUtils.setField(freshman, "nickname", "김신입");
+        ReflectionTestUtils.setField(freshman, "fireId", 2L);
+        ReflectionTestUtils.setField(freshman, "memberType", MemberType.FRESHMAN);
+        ReflectionTestUtils.setField(freshman, "freshmanExpiresAt", LocalDateTime.of(2026, 12, 31, 23, 59));
+        Member student = Member.builder().studentId("202512345").roles(List.of("ROLE_USER")).build();
+        ReflectionTestUtils.setField(student, "id", 6L);
+        ReflectionTestUtils.setField(student, "nickname", "재학생");
+        ReflectionTestUtils.setField(student, "fireId", 3L);
+        ReflectionTestUtils.setField(student, "memberType", MemberType.STUDENT);
+
+        ChatRoom room = ChatRoom.builder()
+                .title("2026 신입생 톡방")
+                .maxCapacity(5000)
+                .identityMode(ChatIdentityMode.REAL_NAME)
+                .type(ChatRoomType.OPEN)
+                .creator(admin)
+                .isOfficial(true)
+                .build();
+        ReflectionTestUtils.setField(room, "id", 43L);
+
+        ChatRoomMember adminM = ChatRoomMember.builder().chatRoom(room).member(admin).build();
+        ReflectionTestUtils.setField(adminM, "id", 101L);
+        ReflectionTestUtils.setField(adminM, "status", ChatMemberStatus.JOINED);
+        ChatRoomMember freshM = ChatRoomMember.builder().chatRoom(room).member(freshman).build();
+        ReflectionTestUtils.setField(freshM, "id", 102L);
+        ReflectionTestUtils.setField(freshM, "status", ChatMemberStatus.JOINED);
+        ChatRoomMember stuM = ChatRoomMember.builder().chatRoom(room).member(student).build();
+        ReflectionTestUtils.setField(stuM, "id", 103L);
+        ReflectionTestUtils.setField(stuM, "status", ChatMemberStatus.JOINED);
+
+        when(chatRoomRepository.findById(43L)).thenReturn(Optional.of(room));
+        when(memberRepository.findById(85L)).thenReturn(Optional.of(freshman));
+        when(chatRoomMemberRepository.findByChatRoomAndMember(room, freshman)).thenReturn(Optional.of(freshM));
+        when(chatRoomMemberRepository.findAllByChatRoomAndStatus(room, ChatMemberStatus.JOINED))
+                .thenReturn(List.of(adminM, freshM, stuM));
+        when(chatRedisService.getOrAssignAdminNickname(43L, 3L)).thenReturn("운영자1");
+
+        List<ChatRoomMemberResponseDto> result = chatRoomService.getParticipants(43L, 85L);
+
+        assertThat(result).hasSize(3);
+        ChatRoomMemberResponseDto adminDto = result.get(0);
+        assertThat(adminDto.getNickname()).isEqualTo("운영자1");
+        assertThat(adminDto.getStudentId()).isNull();
+        assertThat(adminDto.getFireId()).isNull();
+        assertThat(adminDto.isAdmin()).isTrue();
+        assertThat(adminDto.isOwner()).isFalse();
+
+        ChatRoomMemberResponseDto freshDto = result.get(1);
+        assertThat(freshDto.getStudentId()).isEqualTo("2026");
+        assertThat(freshDto.isMe()).isTrue();
+        assertThat(freshDto.isAdmin()).isFalse();
+
+        ChatRoomMemberResponseDto stuDto = result.get(2);
+        assertThat(stuDto.getStudentId()).isEqualTo("2025***45");
+        assertThat(stuDto.isAdmin()).isFalse();
+    }
+
+    @Test
+    @DisplayName("공식방에서 운영자 프로필 조회 시 개인정보가 모두 비노출되고 isAdmin=true를 반환한다")
+    void getChatRoomMemberProfile_hidesOfficialAdminIdentity() {
+        Member admin = Member.builder().studentId("20200018").roles(List.of("ROLE_ADMIN")).build();
+        ReflectionTestUtils.setField(admin, "id", 3L);
+        ReflectionTestUtils.setField(admin, "nickname", "관리자");
+        ReflectionTestUtils.setField(admin, "fireId", 5L);
+        Member freshman = Member.builder().studentId("intip-test-freshman-01").roles(List.of("ROLE_USER")).build();
+        ReflectionTestUtils.setField(freshman, "id", 85L);
+        ReflectionTestUtils.setField(freshman, "nickname", "김신입");
+
+        ChatRoom room = ChatRoom.builder()
+                .title("2026 신입생 톡방")
+                .maxCapacity(5000)
+                .identityMode(ChatIdentityMode.REAL_NAME)
+                .type(ChatRoomType.OPEN)
+                .creator(admin)
+                .isOfficial(true)
+                .build();
+        ReflectionTestUtils.setField(room, "id", 43L);
+
+        ChatRoomMember adminM = ChatRoomMember.builder().chatRoom(room).member(admin).build();
+        ReflectionTestUtils.setField(adminM, "id", 101L);
+        ChatRoomMember freshM = ChatRoomMember.builder().chatRoom(room).member(freshman).build();
+        ReflectionTestUtils.setField(freshM, "id", 102L);
+        ReflectionTestUtils.setField(freshM, "status", ChatMemberStatus.JOINED);
+
+        when(chatRoomRepository.findById(43L)).thenReturn(Optional.of(room));
+        when(memberRepository.findById(85L)).thenReturn(Optional.of(freshman));
+        when(chatRoomMemberRepository.findByChatRoomAndMember(room, freshman)).thenReturn(Optional.of(freshM));
+        when(chatRoomMemberRepository.findById(101L)).thenReturn(Optional.of(adminM));
+        when(chatRedisService.getOrAssignAdminNickname(43L, 3L)).thenReturn("운영자1");
+
+        MemberProfileResponseDto profile = chatRoomService.getChatRoomMemberProfile(43L, 101L, 85L);
+
+        assertThat(profile.getNickname()).isEqualTo("운영자1");
+        assertThat(profile.getRealName()).isNull();
+        assertThat(profile.getMaskedStudentId()).isNull();
+        assertThat(profile.getFireId()).isNull();
+        assertThat(profile.getDepartment()).isNull();
+        assertThat(profile.getDepartmentName()).isNull();
+        assertThat(profile.getFriendStatus()).isEqualTo("NONE");
+        assertThat(profile.getFriendId()).isNull();
+        assertThat(profile.isAdmin()).isTrue();
+    }
+
+    @Test
+    @DisplayName("공식방에서 운영자를 대상으로 1:1 채팅 생성 시 INVALID_OFFICIAL_CHAT_TARGET 예외가 발생한다")
+    void createOrGetPersonalChatRoomFromParticipant_blocksOfficialAdminTarget() {
+        Member admin = Member.builder().studentId("20200018").roles(List.of("ROLE_ADMIN")).build();
+        ReflectionTestUtils.setField(admin, "id", 3L);
+        Member student = Member.builder().studentId("20260001").roles(List.of("ROLE_USER")).build();
+        ReflectionTestUtils.setField(student, "id", 85L);
+
+        ChatRoom room = ChatRoom.builder()
+                .title("2026 신입생 톡방")
+                .maxCapacity(5000)
+                .identityMode(ChatIdentityMode.REAL_NAME)
+                .type(ChatRoomType.OPEN)
+                .creator(admin)
+                .isOfficial(true)
+                .build();
+        ReflectionTestUtils.setField(room, "id", 43L);
+
+        ChatRoomMember adminM = ChatRoomMember.builder().chatRoom(room).member(admin).build();
+        ReflectionTestUtils.setField(adminM, "id", 101L);
+        ReflectionTestUtils.setField(adminM, "status", ChatMemberStatus.JOINED);
+        ChatRoomMember studentM = ChatRoomMember.builder().chatRoom(room).member(student).build();
+        ReflectionTestUtils.setField(studentM, "id", 102L);
+        ReflectionTestUtils.setField(studentM, "status", ChatMemberStatus.JOINED);
+
+        when(chatRoomRepository.findById(43L)).thenReturn(Optional.of(room));
+        when(memberRepository.findById(85L)).thenReturn(Optional.of(student));
+        when(chatRoomMemberRepository.findByChatRoomAndMember(room, student)).thenReturn(Optional.of(studentM));
+        when(chatRoomMemberRepository.findById(101L)).thenReturn(Optional.of(adminM));
+
+        assertThatThrownBy(() -> chatRoomService.createOrGetPersonalChatRoomFromParticipant(43L, 101L, 85L))
+                .isInstanceOf(MyException.class)
+                .extracting("errorCode")
+                .isEqualTo(MyErrorCode.INVALID_OFFICIAL_CHAT_TARGET);
+    }
+
+    @Test
+    @DisplayName("공식방에서는 방장이 아닌 다른 ROLE_ADMIN도 일반 학생을 강퇴할 수 있고, 운영자 강퇴는 차단된다")
+    void kickMember_officialRoomAllowsOtherAdminAndBlocksKickingAdmin() {
+        Member creatorAdmin = Member.builder().studentId("20200018").roles(List.of("ROLE_ADMIN")).build();
+        ReflectionTestUtils.setField(creatorAdmin, "id", 3L);
+        Member otherAdmin = Member.builder().studentId("20200019").roles(List.of("ROLE_ADMIN")).build();
+        ReflectionTestUtils.setField(otherAdmin, "id", 4L);
+        Member student = Member.builder().studentId("20260001").roles(List.of("ROLE_USER")).build();
+        ReflectionTestUtils.setField(student, "id", 85L);
+
+        ChatRoom room = ChatRoom.builder()
+                .title("2026 신입생 톡방")
+                .maxCapacity(5000)
+                .identityMode(ChatIdentityMode.REAL_NAME)
+                .type(ChatRoomType.OPEN)
+                .creator(creatorAdmin)
+                .isOfficial(true)
+                .build();
+        ReflectionTestUtils.setField(room, "id", 43L);
+
+        ChatRoomMember creatorM = ChatRoomMember.builder().chatRoom(room).member(creatorAdmin).build();
+        ReflectionTestUtils.setField(creatorM, "id", 101L);
+        ChatRoomMember studentM = ChatRoomMember.builder().chatRoom(room).member(student).build();
+        ReflectionTestUtils.setField(studentM, "id", 102L);
+        ReflectionTestUtils.setField(studentM, "status", ChatMemberStatus.JOINED);
+
+        when(chatRoomRepository.findById(43L)).thenReturn(Optional.of(room));
+        when(memberRepository.findById(4L)).thenReturn(Optional.of(otherAdmin));
+        when(chatRoomMemberRepository.findById(102L)).thenReturn(Optional.of(studentM));
+        when(chatRoomMemberRepository.findById(101L)).thenReturn(Optional.of(creatorM));
+
+        chatRoomService.kickMember(43L, 102L, 4L);
+        assertThat(studentM.getStatus()).isEqualTo(ChatMemberStatus.KICKED);
+        verify(chatRedisService).removeAllUserSessionsFromRoom(43L, 85L);
+
+        assertThatThrownBy(() -> chatRoomService.kickMember(43L, 101L, 4L))
+                .isInstanceOf(MyException.class)
+                .extracting("errorCode")
+                .isEqualTo(MyErrorCode.INVALID_INPUT);
+    }
+
+    @Test
+    @DisplayName("공식방에서는 방장 위임(delegateOwner)이 차단된다")
+    void delegateOwner_blocksOfficialRoom() {
+        Member admin = Member.builder().studentId("20200018").roles(List.of("ROLE_ADMIN")).build();
+        ReflectionTestUtils.setField(admin, "id", 3L);
+
+        ChatRoom room = ChatRoom.builder()
+                .title("2026 신입생 톡방")
+                .maxCapacity(5000)
+                .identityMode(ChatIdentityMode.REAL_NAME)
+                .type(ChatRoomType.OPEN)
+                .creator(admin)
+                .isOfficial(true)
+                .build();
+        ReflectionTestUtils.setField(room, "id", 43L);
+
+        ChatRoomDelegateRequestDto req = new ChatRoomDelegateRequestDto();
+        ReflectionTestUtils.setField(req, "newOwnerChatRoomMemberId", 102L);
+
+        when(chatRoomRepository.findById(43L)).thenReturn(Optional.of(room));
+
+        assertThatThrownBy(() -> chatRoomService.delegateOwner(43L, req, 3L))
+                .isInstanceOf(MyException.class)
+                .extracting("errorCode")
+                .isEqualTo(MyErrorCode.HAS_NOT_POST_AUTHORIZATION);
     }
 }
