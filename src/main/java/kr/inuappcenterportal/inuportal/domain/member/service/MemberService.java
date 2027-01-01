@@ -16,7 +16,10 @@ import kr.inuappcenterportal.inuportal.domain.scrap.repository.ScrapRepository;
 import kr.inuappcenterportal.inuportal.domain.mockRegistration.repository.MockEnrollmentRepository;
 import kr.inuappcenterportal.inuportal.domain.mockRegistration.repository.MockWatchlistRepository;
 
+import kr.inuappcenterportal.inuportal.domain.member.event.MemberAffiliationChangedEvent;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import kr.inuappcenterportal.inuportal.domain.member.model.MemberNameConsent;
 import kr.inuappcenterportal.inuportal.domain.member.model.Friend;
 import kr.inuappcenterportal.inuportal.domain.member.enums.FriendStatus;
@@ -78,6 +81,15 @@ public class MemberService {
     private final FirebaseAppCheckVerifier firebaseAppCheckVerifier;
     private final FreshmanRateLimiter freshmanRateLimiter;
     private final FreshmanSecurityProperties freshmanSecurityProperties;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
+
+    private void publishAffiliationChanged(Long memberId, boolean leaveMismatchedDepartmentRooms) {
+        if (eventPublisher != null && memberId != null) {
+            eventPublisher.publishEvent(new MemberAffiliationChangedEvent(memberId, leaveMismatchedDepartmentRooms));
+        }
+    }
     private static final Pattern STUDENT_ID_PATTERN = Pattern.compile("^\\d{9}$");
 
     private static final List<String> FORBIDDEN_NICKNAME_KEYWORDS = List.of(
@@ -343,6 +355,7 @@ public class MemberService {
         var department = schoolDepartmentRepository.findByCodeAndActiveTrue(departmentCode)
                 .orElseThrow(() -> new MyException(MyErrorCode.SCHOOL_DEPARTMENT_NOT_FOUND));
         member.updateSchoolDepartment(department);
+        publishAffiliationChanged(member.getId(), true);
         return getMemberResponseDto(member);
     }
 
@@ -465,6 +478,7 @@ public class MemberService {
         if (dailyBriefService != null) {
             dailyBriefService.createDefaultSetting(saved);
         }
+        publishAffiliationChanged(saved.getId(), false);
         return login(saved, true);
     }
 
@@ -514,6 +528,7 @@ public class MemberService {
         if (!wasIntipMember && dailyBriefService != null) {
             dailyBriefService.createDefaultSetting(member);
         }
+        publishAffiliationChanged(member.getId(), false);
         return getMemberResponseDto(member);
     }
 
@@ -597,6 +612,7 @@ public class MemberService {
         }
 
         member.syncOfficialAcademic(realName, schoolDept);
+        publishAffiliationChanged(member.getId(), true);
         return getMemberResponseDto(member);
     }
 

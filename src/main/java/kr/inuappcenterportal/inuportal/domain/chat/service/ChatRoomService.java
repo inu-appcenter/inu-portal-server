@@ -11,7 +11,9 @@ import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomStatus;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomType;
 import kr.inuappcenterportal.inuportal.domain.chat.enums.MessageType;
 import kr.inuappcenterportal.inuportal.domain.chat.dto.*;
+import kr.inuappcenterportal.inuportal.domain.chat.domain.ChatRoomAutoJoinRule;
 import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatMessageRepository;
+import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatRoomAutoJoinRuleRepository;
 import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatRoomMemberRepository;
 import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatRoomRepository;
 import kr.inuappcenterportal.inuportal.domain.member.dto.MemberProfileResponseDto;
@@ -28,6 +30,7 @@ import kr.inuappcenterportal.inuportal.domain.image.service.ImageService;
 import io.hypersistence.tsid.TSID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.messaging.simp.SimpMessageSendingOperations;
 import org.springframework.stereotype.Service;
@@ -67,6 +70,9 @@ public class ChatRoomService {
     private final SimpMessageSendingOperations messagingTemplate;
     private final ObjectMapper objectMapper;
     private final InuChatAiService inuChatAiService;
+
+    @Autowired(required = false)
+    private ChatRoomAutoJoinRuleRepository chatRoomAutoJoinRuleRepository;
 
     @Value("${jwtSecret}")
     private String salt;
@@ -886,6 +892,16 @@ public class ChatRoomService {
         Member member = memberRepository.findById(memberId)
                 .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
 
+        if (chatRoomAutoJoinRuleRepository != null) {
+            Optional<ChatRoomAutoJoinRule> ruleOpt = chatRoomAutoJoinRuleRepository.findByChatRoomId(roomId);
+            if (ruleOpt.isPresent()) {
+                ChatRoomAutoJoinRule rule = ruleOpt.get();
+                if (!rule.isDiscoverable() && !rule.matchesMember(member)) {
+                    throw new MyException(MyErrorCode.HAS_NOT_POST_AUTHORIZATION);
+                }
+            }
+        }
+
         Optional<ChatRoomMember> existingMember = chatRoomMemberRepository.findByChatRoomAndMember(chatRoom, member);
         if (existingMember.isPresent()) {
             ChatRoomMember m = existingMember.get();
@@ -1554,7 +1570,7 @@ public class ChatRoomService {
             String title;
             String body;
 
-            if (room.isOfficial()) {
+            if (room.isOfficial() && room.getType() == ChatRoomType.PERSONAL) {
                 title = "INTIP 운영자";
                 body = content;
             } else if (room.getType() == ChatRoomType.PERSONAL) {

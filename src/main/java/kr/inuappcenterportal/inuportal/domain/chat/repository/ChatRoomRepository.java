@@ -21,6 +21,10 @@ public interface ChatRoomRepository extends JpaRepository<ChatRoom, Long> {
            "WHERE r.type = kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomType.OPEN " +
            "AND r.status = kr.inuappcenterportal.inuportal.domain.chat.enums.ChatRoomStatus.ACTIVE " +
            "AND (:search IS NULL OR r.title LIKE %:search%) " +
+           "AND NOT EXISTS (" +
+           "  SELECT 1 FROM ChatRoomAutoJoinRule rule " +
+           "  WHERE rule.chatRoom = r AND rule.discoverable = false" +
+           ") " +
            "ORDER BY r.createDate DESC")
     Page<ChatRoom> findOpenChatRooms(@Param("search") String search, Pageable pageable);
 }
