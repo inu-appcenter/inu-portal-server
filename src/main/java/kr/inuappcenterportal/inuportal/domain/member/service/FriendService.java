@@ -5,11 +5,9 @@ import kr.inuappcenterportal.inuportal.domain.firebase.service.FcmAsyncService;
 import kr.inuappcenterportal.inuportal.domain.member.dto.FriendAliasRequestDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.FriendRequestDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.FriendResponseDto;
-import kr.inuappcenterportal.inuportal.domain.member.dto.FriendSearchCandidateResponseDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.MemberProfileResponseDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.NearbyFriendResponseDto;
 import kr.inuappcenterportal.inuportal.domain.member.enums.FriendStatus;
-import kr.inuappcenterportal.inuportal.domain.member.model.Block;
 import kr.inuappcenterportal.inuportal.domain.member.model.Friend;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
 import kr.inuappcenterportal.inuportal.domain.member.repository.BlockRepository;
@@ -18,7 +16,6 @@ import kr.inuappcenterportal.inuportal.domain.member.repository.MemberRepository
 import kr.inuappcenterportal.inuportal.global.exception.ex.MyErrorCode;
 import kr.inuappcenterportal.inuportal.global.exception.ex.MyException;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -27,11 +24,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
@@ -115,13 +108,14 @@ public class FriendService {
 
         List<Friend> requests = friendRepository.findAllByRequesterAndStatus(requester, FriendStatus.PENDING);
 
+        // 수락 전에는 상대의 실명·학과·학번을 노출하지 않는다.
         return requests.stream().map(f -> FriendResponseDto.builder()
                 .friendId(f.getId())
-                .nickname(f.getReceiver().getDisplayName())
-                .realName(f.getReceiver().getDisplayName())
-                .studentId(f.getReceiver().getMaskedStudentId())
+                .nickname(f.getReceiver().getNickname())
+                .realName(null)
+                .studentId(null)
                 .fireId(f.getReceiver().getFireId())
-                .department(f.getReceiver().getResolvedDepartmentName())
+                .department(null)
                 .build()
         ).collect(Collectors.toList());
     }
@@ -138,77 +132,15 @@ public class FriendService {
             throw new MyException(MyErrorCode.USER_NOT_FOUND);
         }
 
+        // 닉네임 -> 실명·학과·학번 역추적 방지를 위해 수락 전에는 닉네임과 횃불이만 반환한다.
         return FriendResponseDto.builder()
                 .friendMemberId(target.getId())
-                .nickname(target.getDisplayName())
-                .realName(target.getDisplayName())
-                .studentId(target.getMaskedStudentId())
+                .nickname(target.getNickname())
+                .realName(null)
+                .studentId(null)
                 .fireId(target.getFireId())
-                .department(target.getResolvedDepartmentName())
+                .department(null)
                 .build();
-    }
-
-    @Transactional(readOnly = true)
-    public List<FriendSearchCandidateResponseDto> searchFriendCandidates(Long memberId, String query) {
-        if (query == null || query.isBlank()) {
-            return List.of();
-        }
-        String trimmedQuery = query.trim();
-        Member requester = memberRepository.findById(memberId)
-                .orElseThrow(() -> new MyException(MyErrorCode.USER_NOT_FOUND));
-
-        List<Member> candidates = memberRepository.searchFriendCandidates(
-                trimmedQuery, requester.getId(), PageRequest.of(0, 30));
-        if (candidates.isEmpty()) {
-            return List.of();
-        }
-
-        Set<Long> blockedIds = new HashSet<>();
-        for (Block b : blockRepository.findAllByBlocker(requester)) {
-            blockedIds.add(b.getBlocked().getId());
-        }
-        List<Member> visibleCandidates = candidates.stream()
-                .filter(c -> !blockedIds.contains(c.getId()))
-                .filter(c -> !blockRepository.existsByBlockerAndBlocked(c, requester))
-                .toList();
-        if (visibleCandidates.isEmpty()) {
-            return List.of();
-        }
-
-        List<Long> candidateIds = visibleCandidates.stream().map(Member::getId).toList();
-        Map<Long, Friend> friendByTargetId = new HashMap<>();
-        for (Friend f : friendRepository.findFriendshipsWithTargets(requester.getId(), candidateIds, FriendStatus.ACCEPTED)) {
-            Long otherId = f.getRequester().getId().equals(requester.getId()) ? f.getReceiver().getId() : f.getRequester().getId();
-            friendByTargetId.put(otherId, f);
-        }
-        for (Friend f : friendRepository.findFriendshipsWithTargets(requester.getId(), candidateIds, FriendStatus.PENDING)) {
-            Long otherId = f.getRequester().getId().equals(requester.getId()) ? f.getReceiver().getId() : f.getRequester().getId();
-            friendByTargetId.putIfAbsent(otherId, f);
-        }
-
-        return visibleCandidates.stream().map(target -> {
-            Friend f = friendByTargetId.get(target.getId());
-            String friendStatus = "NONE";
-            Long friendId = null;
-            if (f != null) {
-                friendId = f.getId();
-                if (f.getStatus() == FriendStatus.ACCEPTED) {
-                    friendStatus = "ACCEPTED";
-                } else {
-                    friendStatus = f.getRequester().getId().equals(requester.getId()) ? "PENDING" : "RECEIVED";
-                }
-            }
-            return FriendSearchCandidateResponseDto.builder()
-                    .memberId(target.getId())
-                    .realName(target.getDisplayName())
-                    .nickname(target.getDisplayName())
-                    .studentId(target.getMaskedStudentId())
-                    .department(target.getResolvedDepartmentName())
-                    .fireId(target.getFireId())
-                    .friendStatus(friendStatus)
-                    .friendId(friendId)
-                    .build();
-        }).toList();
     }
 
     @Transactional

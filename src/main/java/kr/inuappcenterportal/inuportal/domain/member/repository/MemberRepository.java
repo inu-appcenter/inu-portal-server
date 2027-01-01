@@ -3,7 +3,6 @@ package kr.inuappcenterportal.inuportal.domain.member.repository;
 import kr.inuappcenterportal.inuportal.domain.member.model.Member;
 import kr.inuappcenterportal.inuportal.domain.department.enums.Department;
 import jakarta.persistence.LockModeType;
-import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -20,19 +19,6 @@ public interface MemberRepository extends JpaRepository<Member,Long> {
     Optional<Member> findByNickname(String nickname);
     // 탈퇴 회원은 모두 닉네임이 '탈퇴한 사용자'라 겹친다. 닉네임으로 다른 회원을 찾을 때는 이걸 쓴다.
     Optional<Member> findByNicknameAndDeletedAtIsNull(String nickname);
-
-    @Query("""
-            SELECT m FROM Member m
-            LEFT JOIN FETCH m.schoolDepartment
-            WHERE m.deletedAt IS NULL
-              AND m.intipJoinedAt IS NOT NULL
-              AND m.id <> :requesterId
-              AND (m.realName LIKE CONCAT('%', :query, '%') OR m.nickname LIKE CONCAT('%', :query, '%'))
-            ORDER BY CASE WHEN m.realName = :query THEN 0 WHEN m.nickname = :query THEN 1 ELSE 2 END, m.id ASC
-            """)
-    List<Member> searchFriendCandidates(@Param("query") String query,
-                                        @Param("requesterId") Long requesterId,
-                                        Pageable pageable);
 
     // 회원탈퇴 동시 요청을 한 번만 처리하려고 행을 잠그고 읽는다.
     @Lock(LockModeType.PESSIMISTIC_WRITE)

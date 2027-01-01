@@ -22,5 +22,14 @@ WHERE type = 'OPEN' AND isAnonymous = b'0';
 ALTER TABLE chat_room_member
     ADD COLUMN anonymous_nickname VARCHAR(30) NULL;
 
--- 4. 결과 확인
+-- 4. 친구추가 초대 코드 7일 유효기간 컬럼 추가 및 기존 활성 코드 백필
+ALTER TABLE friend_invite_code
+    ADD COLUMN expires_at DATETIME(6) NULL;
+
+UPDATE friend_invite_code
+SET expires_at = DATE_ADD(NOW(), INTERVAL 7 DAY)
+WHERE revoked_at IS NULL AND expires_at IS NULL;
+
+-- 5. 결과 확인
 -- SELECT type, isAnonymous, identity_mode, COUNT(*) FROM chat_room GROUP BY type, isAnonymous, identity_mode;
+-- SELECT COUNT(*) FROM friend_invite_code WHERE revoked_at IS NULL AND expires_at IS NOT NULL;

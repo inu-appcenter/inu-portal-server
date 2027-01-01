@@ -42,10 +42,15 @@ public class FriendInviteCode extends BaseTimeEntity {
     @Column(name = "revoked_at")
     private LocalDateTime revokedAt;
 
+    /** 만료 일시. null 인 레거시 데이터는 만료되지 않은 것으로 간주한다. */
+    @Column(name = "expires_at")
+    private LocalDateTime expiresAt;
+
     @Builder
-    public FriendInviteCode(Member member, String code) {
+    public FriendInviteCode(Member member, String code, LocalDateTime expiresAt) {
         this.member = member;
         this.code = code;
+        this.expiresAt = expiresAt;
     }
 
     public void revoke(LocalDateTime now) {
@@ -54,5 +59,9 @@ public class FriendInviteCode extends BaseTimeEntity {
 
     public boolean isRevoked() {
         return this.revokedAt != null;
+    }
+
+    public boolean isExpired(LocalDateTime now) {
+        return this.expiresAt != null && !now.isBefore(this.expiresAt);
     }
 }
