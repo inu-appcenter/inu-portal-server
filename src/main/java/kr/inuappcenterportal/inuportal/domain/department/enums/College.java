@@ -39,6 +39,15 @@ public enum College {
     private final String collegeName;
     private final String collegeCode;
 
+    /** 실제 단과대인지 여부. 교양·교직 같은 강의 구분과 독립학부용 "단과대구분없음"은 false. */
+    public boolean isActualCollege() {
+        return switch (this) {
+            case COLLEGE_OF_NULL, GENERAL, GENERAL_ELECTIVE, TEACHING, MILITARY_SCIENCE, ETC,
+                 NO_COLLEGE, LAW_NO_COLLEGE, UNKNOWN -> false;
+            default -> true;
+        };
+    }
+
     /**
      * 단과대코드로만 조회한다. 코드가 없거나(null/blank) 매칭되는 단과대가 없으면 null.
      * 학교 API 의 COLLEGE_CODE 는 이 enum 의 collegeCode 와 같은 체계다.
