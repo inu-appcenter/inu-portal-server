@@ -103,6 +103,8 @@ clean {
 
 tasks.named('test') {
     useJUnitPlatform()
+    // 테스트 컨텍스트(35개, @MockBean 26종 조합) 동시 캐싱으로 인한 CI 워커 OOM 방지
+    maxHeapSize = '3g'
     // 운영과 같은 KST로 고정: 앱이 @PostConstruct에서 기본 타임존을 바꾸면 UTC 러너에서 H2 DATE가 하루 밀린다
     systemProperty 'user.timezone', 'Asia/Seoul'
 }
