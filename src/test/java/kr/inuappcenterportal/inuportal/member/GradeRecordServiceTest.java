@@ -1,5 +1,6 @@
 package kr.inuappcenterportal.inuportal.member;
 
+import kr.inuappcenterportal.inuportal.domain.course.repository.CourseOfferingRepository;
 import kr.inuappcenterportal.inuportal.domain.course.repository.CourseRepository;
 import kr.inuappcenterportal.inuportal.domain.member.dto.GradeRecordRequestDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.GradeRecordResponseDto;
@@ -53,6 +54,8 @@ class GradeRecordServiceTest {
     private MemberRepository memberRepository;
     @Mock
     private CourseRepository courseRepository;
+    @Mock
+    private CourseOfferingRepository courseOfferingRepository;
 
     private static final Long MEMBER_ID = 1L;
     private static final Long SEMESTER_ID = 10L;

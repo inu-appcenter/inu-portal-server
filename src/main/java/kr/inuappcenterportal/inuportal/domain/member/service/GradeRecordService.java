@@ -1,7 +1,9 @@
 package kr.inuappcenterportal.inuportal.domain.member.service;
 
 import kr.inuappcenterportal.inuportal.domain.course.model.Course;
+import kr.inuappcenterportal.inuportal.domain.course.repository.CourseOfferingRepository;
 import kr.inuappcenterportal.inuportal.domain.course.repository.CourseRepository;
+import kr.inuappcenterportal.inuportal.domain.member.dto.GradeRecordRequestDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.GradeRecordResponseDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.GradeRecordSaveRequestDto;
 import kr.inuappcenterportal.inuportal.domain.member.dto.GradeRecordUpdateRequestDto;
@@ -23,6 +25,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -35,6 +39,7 @@ public class GradeRecordService {
     private final GradeRecordRepository gradeRecordRepository;
     private final MemberRepository memberRepository;
     private final CourseRepository courseRepository;
+    private final CourseOfferingRepository courseOfferingRepository;
 
 
     /**
@@ -82,6 +87,8 @@ public class GradeRecordService {
             throw new MyException(MyErrorCode.DUPLICATE_GRADE_RECORD);
         }
 
+        IsuFieldLookup isuFieldLookup = loadIsuFieldLookup(semester.getId(), request.records());
+
         gradeRecordRepository.deleteAllByMemberIdAndSemesterId(memberId, semester.getId());
         gradeRecordRepository.flush();
 
@@ -98,7 +105,7 @@ public class GradeRecordService {
                         record.isMajor(),
                         record.isCourseRepetition(),
                         record.isuName(),
-                        record.isuFldName()
+                        isuFieldLookup.resolve(record.courseCode(), record.isuName(), record.isuFldName())
                 )).toList();
 
         try {
@@ -113,6 +120,21 @@ public class GradeRecordService {
             }
             throw ex;
         }
+    }
+
+    /**
+     * 이수영역이 비어 있는 과목이 있을 때만 그 학기 개설강의를 한 번에 조회한다.
+     */
+    private IsuFieldLookup loadIsuFieldLookup(Long semesterId, List<GradeRecordRequestDto> records) {
+        Set<String> courseCodes = records.stream()
+                .filter(record -> IsuFieldLookup.needsLookup(record.courseCode(), record.isuFldName()))
+                .map(record -> IsuFieldLookup.toCode(record.courseCode()))
+                .collect(Collectors.toSet());
+        if (courseCodes.isEmpty()) {
+            return new IsuFieldLookup(List.of());
+        }
+        return new IsuFieldLookup(
+                courseOfferingRepository.findIsuFieldsBySemesterIdAndCourseCodes(semesterId, courseCodes));
     }
 
     private boolean isGradeRecordUniqueConstraintViolation(DataIntegrityViolationException ex) {
