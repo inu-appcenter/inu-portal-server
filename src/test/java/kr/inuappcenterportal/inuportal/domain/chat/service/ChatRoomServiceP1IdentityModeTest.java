@@ -25,6 +25,8 @@ import kr.inuappcenterportal.inuportal.domain.member.model.Member;
 import kr.inuappcenterportal.inuportal.domain.member.repository.BlockRepository;
 import kr.inuappcenterportal.inuportal.domain.member.repository.FriendRepository;
 import kr.inuappcenterportal.inuportal.domain.member.repository.MemberRepository;
+import kr.inuappcenterportal.inuportal.global.exception.ex.MyErrorCode;
+import kr.inuappcenterportal.inuportal.global.exception.ex.MyException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -41,6 +43,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -107,7 +110,7 @@ class ChatRoomServiceP1IdentityModeTest {
     }
 
     @Test
-    @DisplayName("오픈채팅 생성 시 identityMode 3종과 구버전 isAnonymous 하위호환이 모두 동작한다")
+    @DisplayName("오픈채팅 생성 시 REAL_NAME은 거부하고 구버전 isAnonymous 하위호환은 동작한다")
     void createChatRoom_identityModesAndLegacyCompatibility() {
         Member creator = member(1L, "202400001", "닉네임", "김철수");
         when(memberRepository.findById(1L)).thenReturn(Optional.of(creator));
@@ -117,16 +120,17 @@ class ChatRoomServiceP1IdentityModeTest {
             return saved;
         });
 
-        // 신규 클라이언트: REAL_NAME 지정
+        // 오픈채팅은 닉네임·익명만 허용하므로 REAL_NAME 생성은 거부한다 (#687)
         ChatRoomCreateRequestDto realNameReq = new ChatRoomCreateRequestDto();
         ReflectionTestUtils.setField(realNameReq, "title", "실명 오픈방");
         ReflectionTestUtils.setField(realNameReq, "maxCapacity", 50);
         ReflectionTestUtils.setField(realNameReq, "type", ChatRoomType.OPEN);
         ReflectionTestUtils.setField(realNameReq, "identityMode", ChatIdentityMode.REAL_NAME);
 
-        ChatRoomResponseDto realNameRes = chatRoomService.createChatRoom(realNameReq, null, 1L);
-        assertThat(realNameRes.getIdentityMode()).isEqualTo(ChatIdentityMode.REAL_NAME);
-        assertThat(realNameRes.isAnonymous()).isFalse();
+        assertThatThrownBy(() -> chatRoomService.createChatRoom(realNameReq, null, 1L))
+                .isInstanceOfSatisfying(MyException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(MyErrorCode.INVALID_INPUT));
+        verify(chatRoomRepository, never()).save(any(ChatRoom.class));
 
         // 구버전 클라이언트: isAnonymous=true만 전달
         ChatRoomCreateRequestDto legacyAnonReq = new ChatRoomCreateRequestDto();

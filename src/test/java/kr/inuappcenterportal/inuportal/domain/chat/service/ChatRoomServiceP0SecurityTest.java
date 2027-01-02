@@ -13,6 +13,7 @@ import kr.inuappcenterportal.inuportal.domain.chat.enums.MessageType;
 import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatMessageRepository;
 import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatRoomMemberRepository;
 import kr.inuappcenterportal.inuportal.domain.chat.repository.ChatRoomRepository;
+import kr.inuappcenterportal.inuportal.domain.firebase.dto.ChatPushPayload;
 import kr.inuappcenterportal.inuportal.domain.firebase.service.FcmAsyncService;
 import kr.inuappcenterportal.inuportal.domain.image.service.ImageService;
 import kr.inuappcenterportal.inuportal.domain.member.enums.FriendStatus;
@@ -43,7 +44,6 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
@@ -307,8 +307,12 @@ class ChatRoomServiceP0SecurityTest {
         verify(friendRepository, times(1))
                 .findFriendshipsWithTargets(eq(1L), anyList(), eq(FriendStatus.ACCEPTED));
         verify(friendRepository, never()).findByRequesterAndReceiver(any(), any());
-        verify(fcmAsyncService, times(2))
-                .sendAsyncChatNotification(anyList(), any(), any(), eq(10L), anyBoolean());
+        ArgumentCaptor<ChatPushPayload> payloads = ArgumentCaptor.forClass(ChatPushPayload.class);
+        verify(fcmAsyncService, times(2)).sendAsyncChatNotification(anyList(), payloads.capture());
+        assertThat(payloads.getAllValues()).extracting(ChatPushPayload::chatRoomId).containsOnly(10L);
+        // 별칭을 등록한 상대1에게는 별칭, 상대2에게는 닉네임이 보인다
+        assertThat(payloads.getAllValues()).extracting(ChatPushPayload::senderName)
+                .containsExactlyInAnyOrder("내친구", "나");
     }
 
     @Test
